@@ -1,0 +1,6 @@
+REGEDIT4
+
+; Undo for fix_java_plugin_mime.reg — removes the added MIME type.
+; Apply as Administrator, then fully quit and reopen Safari.
+
+[-HKEY_LOCAL_MACHINE\SOFTWARE\Wow6432Node\MozillaPlugins\@java.com/JavaPlugin\MimeTypes\application/x-java-applet;jpi-version=1.6.0_12]

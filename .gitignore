@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# Secrets and internal addresses: never commit
+.env
+config/admin.yaml
+config/settings.yaml
+config/actions.yaml
+
+# Confidential: real PIs, ERP Previews, screenshots, run records, audits
+logs/
+audit/
+data/
+docs/
+tests/real_pairs/
+tests/real_formats/
+tests/poor_scans/
+tests/screens/
+tests/erp_titles/
+
+# Internal notes
+MEMORY.md
+context.md
+PLAN.md
+.claude/
+scratch_*.py
+err.txt

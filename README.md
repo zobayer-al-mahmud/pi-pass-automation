@@ -1,0 +1,194 @@
+# Ananta P.I Pass Automation
+
+Unattended bot that cross-checks each **submitted** Accessories/Fabric Proforma Invoice (PI) in the
+ERP against its attached supplier invoice, **passes** the matches, and **sends back** the mismatches
+with a short remark — once every 24 hours, no human input, one observer reads the run log.
+
+> Full spec: [`Ananta_PI_Pass_Automation_Workflow.pdf`]. Architecture & decisions: [`PLAN.md`](PLAN.md).
+
+---
+
+## What's in this repo
+
+| Path | What it is | Status |
+|---|---|---|
+| `piauto/` | The engine: extract → parse → normalize → **match** → decide → log → report | ✅ working, tested |
+| `piauto/erp/fixture_driver.py` | Demo/test ERP source (JSON fixtures) | ✅ |
+| `piauto/erp/desktop_driver.py` | Drives the live Java ERP client | 🧩 **scaffold — complete on the ERP host** |
+| `config/checklist.yaml` | Mandatory criteria, the 9/13-field checklist + tolerances (edit without touching code) | ✅ |
+| `data/fixtures/` | The 5 real sample attachments + digitized ERP values | ✅ |
+| `tests/` | Unit + end-to-end tests (`python -m pytest tests -q`) | ✅ |
+
+### Pass criteria (revised Dec-2026)
+A PI is **PASSED when all five criteria match**, verified in this order. Nothing else is checked:
+
+1. **PI Number** 2. **Supplier Name** 3. **PI Date** 4. **Item Description** 5. **Total PI Amount**
+
+- **SEND BACK** only for a difference the document itself proves (`piauto/match/certain.py` for typed documents,
+  `piauto/match/scancheck.py` for scans), with a remark naming the field and both values.
+- **MANUAL REVIEW** for everything that is missing, ambiguous or read with doubt. Such a PI is never passed or sent back
+  by the bot.
+- **Ignored:** quantity, unit, unit price, discount/charge, currency as a field of its own, HS code and the fabric specs
+  (`check: false` in `config/checklist.yaml`). The report mentions them for information where the documents differ.
+  The same figure in two currencies is not the same amount: that is a Manual Review.
+
+### Reading the documents (27 Dec 2026)
+- **Every row and figure** of the Preview and the attachment is extracted: item, quantity, unit, rate, amount, charge, totals.
+  The rows have to add up to the printed total (`piauto/parse/complete.py`). Rows that one way of reading misses are taken from
+  another (text, table, second PDF reader, further OCR readings) only when the figures prove them.
+- **Nothing is skipped in silence.** What is not read or does not fit is an *open point* in the panel, the log and the report
+  ("Extracted data"); a figure that is worked out is marked as calculated. Open points outside the five criteria do not decide.
+- **Before a typed PDF counts as a mismatch**, its page is also read as a picture. If the picture shows the ERP's value, or
+  cannot confirm the difference, the PI goes to Manual Review.
+- **Source evidence** of every mismatch and review is kept with the run (`evidence/`): both files unchanged with their
+  checksums, and the row and place of every value. `extracted/` holds everything that was read.
+- **Scans** get up to 8 readings, each prepared differently; the later ones only while there is doubt.
+
+The numbered criteria appear in the HTML report and in the live log (`Criterion 3 — PI Date matched`).
+
+### How the check works
+Both the **ERP side** (the ERP's *Preview* PDF) and the **attachment side** (the supplier PI) are parsed
+into the same normalized `PIDocument`, then compared field by field:
+
+- **Identity guard:** the captured Preview must be the PI that was selected — a Preview that landed on
+  another row is reported as an ERROR for that PI instead of being verified against this PI's attachment.
+- **Header fields** are read from **labelled captions only**: the PI number comes from "PI No / Proforma
+  Invoice No / Contract No", never from a bank A/C, BIN/VAT/TIN or the ERP's Entry No; the supplier is the
+  PI's **issuer** (signature block, beneficiary line, letterhead), never the buyer (`own_company_names`);
+  the PI date ignores delivery, validity and LC dates.
+- **The ERP item table is read by column position** (`parse/erp_layout.py`), which is the only way to get
+  the real Item Description — flat text glues the Buyer/Style/Qty columns onto it.
+- **Item Description** is matched on the item **code** (RI-002, JB-024…), else on meaningful **words**,
+  else — when the supplier splits an ERP line across work-orders — by **quantity + rate + amount**
+  identity, which the report states on the row (`descriptions.accept_numeric_identity`).
+- **The total stated in words** ("USD One Thousand Two Hundred Fifteen & Eighty One Cents") confirms which
+  money value on the page is the PI total.
+
+- **Robust anchors:** PI number, PI date, supplier, UOM, **total quantity**, **grand total**, discount/charge.
+- **Line items:** matched on **(quantity, unit-rate, amount)** values — not row order or description text,
+  because suppliers itemize per work-order while the ERP aggregates by item category. Rate units
+  (per pc / 100 / 1000 / cone) are normalized to per-unit.
+- **Tolerances (spec §4):** amount diff 0.01–0.09 USD and quantity diff 1–2 units count as a match.
+- A PI **passes only when every applicable field matches**; anything unreadable counts as a mismatch.
+
+---
+
+## Quick start
+
+```powershell
+pip install -r requirements.txt
+```
+
+Run the bot over the bundled samples (dry-run — decides + logs + report, no ERP writes):
+
+```powershell
+python -m piauto run --fixtures data/fixtures --report logs/report.html
+```
+
+Expected: **4 PASS, 1 SENT BACK** (`2400116919` has an extra USD 5.00 charge keyed in the ERP).
+Open `logs/report.html` for the observer view; `logs/run.jsonl` is the machine log.
+
+Check one attachment against one ERP record:
+
+```powershell
+python -m piauto check --erp erp.json --attachment "supplier_pi.pdf" --type accessories
+```
+
+Inspect what the parser reads from any PI file:
+
+```powershell
+python -m piauto parse "supplier_pi.pdf"
+```
+
+Run the tests:
+
+```powershell
+python -m pytest -q
+```
+
+---
+
+## Superadmin panel (local web server)
+
+A password-gated web UI to run the bot and configure everything — checklist fields, tolerances,
+supplier profiles, the PI register, and runtime/ERP settings.
+
+First time only: copy `config/settings.example.yaml` to `config/settings.yaml` and fill in your ERP address and user.
+The real settings, `.env`, run records and supplier documents are never committed (see `.gitignore`).
+
+```powershell
+python -m piauto.web
+```
+
+Then open **http://127.0.0.1:8750** — default login **admin / admin** (change it under *Account* on
+first sign-in). Host/port are overridable: `python -m piauto.web --host 0.0.0.0 --port 8750`.
+
+| Panel section | What it controls | Backing file |
+|---|---|---|
+| Dashboard | Run the bot (dry-run toggle), see per-PI results with field breakdown | — |
+| Report | The latest observer report | `logs/report.html` |
+| Checklist & tolerances | Fields per type, amount/qty/rate/date tolerances, UOMs, fuzzy thresholds | `config/checklist.yaml` |
+| Supplier profiles | Detection regex + rate basis (per pc/100/1000/cone) | `config/suppliers.yaml` |
+| PI Register | The PIs to process (ERP values + attachment paths) | `data/fixtures/register.json` |
+| Settings | Submitted-By filter, dry-run default, ERP driver, bot users | `config/settings.yaml` |
+| Account | Change the superadmin password | `config/admin.yaml` |
+
+Notes: the panel runs the **fixture** driver; switching the ERP driver to `desktop` requires the
+completed `DesktopERPDriver` on the ERP host. The dev server is for the internal/LAN network — put it
+behind a real WSGI server (waitress/gunicorn) and HTTPS if exposed more widely. `config/admin.yaml`
+holds a salted password hash and the session key — it is git-ignored.
+
+---
+
+### Automated PI actions, session protection and retries (27 Dec 2026)
+
+- **Switch ON:** right after its check, a PASS becomes *PI Verified By Team ERP* (no remarks) and a MISMATCH becomes
+  *PI Send Back To Merchant* with the remark for that PI. Manual Review and uncertain results are never acted on.
+  **Switch OFF:** PIs are only checked; *Execute PI Actions* shows a list to confirm.
+- **An action counts as done only when the PI Register says so.** When Save was pressed but not confirmed, a retry
+  first asks the register whether the PI is still waiting there.
+- **Lost ERP session** (Log On screen, session or network error, closed window): the whole run pauses; finished results
+  and the waiting PIs are kept. *Resume* goes on only when the ERP is signed in and shows the PI Register.
+- **Retries:** a check that failed, and an action that failed, are each tried once more after all the PIs of the run.
+  Both can also be retried by hand in *Per-PI status*.
+- Nothing starts by itself: every run is started by a person in the panel.
+
+Code: `piauto/erpactions.py` (who gets what, when), `piauto/actions.py` (the rules and the record),
+`piauto/erp/approve.py` (the clicks), `piauto/control.py` and `piauto/erp/capture.py` (pause and session).
+
+---
+
+## Going live on the ERP (next step)
+
+The matching brain is done and verified. To run end-to-end against the real ERP, complete
+`piauto/erp/desktop_driver.py` on the ERP machine — it has a step-by-step checklist. In short:
+
+1. Attach to the Java ERP window (pywinauto), log in with one of the 3 bot passes.
+2. Open the PI Register, filter by **Submitted By**, read the rows.
+3. Per PI: click **Preview** → save PDF → `parse_pi_file(pdf, source="erp")`; click **Attachment** → save file.
+4. `compare(...)` → **Passed>>** or type the remark and send back.
+
+Keep `dry_run=True` until the Pass / Send-back controls are verified on-site. Install Tesseract
+(+poppler) on that host so scanned/photographed attachments go through OCR.
+
+### Unattended login (no one types the password)
+
+The bot logs itself in — the password is read from a **secure store**, never typed by a human at
+run time and never kept in the repo. One-time setup on the ERP host:
+
+```powershell
+pip install keyring pywinauto pyautogui
+python -m piauto.erp.setup_credentials      # prompts once; saves to Windows Credential Manager
+```
+
+Then set the bot user in `config/settings.yaml` (`erp.users: ["<erp user>", ...]`) and switch
+`erp_driver` to `desktop`. At run time `DesktopERPDriver.login()` focuses the Pridesys Forms
+window and keys in the username + the stored password automatically. Alternatively, supply
+`PIAUTO_ERP_USER_1` / `PIAUTO_ERP_PW_1` as environment variables.
+
+> Note on this assistant: Claude will **not** type a live login password itself in an interactive
+> session — that's a safety rule. The *deployed bot* handling its own login from a secure store is
+> the supported, unattended path and is fully built here.
+
+**Open points to confirm with the business:** the exact send-back control + remark field, and how
+block-raised PIs (outside the two checklists) should be handled (spec §5).

@@ -1,0 +1,1205 @@
+"""Local web server: report viewer + superadmin panel for the P.I Pass Automation.
+
+    python -m piauto.web            # http://127.0.0.1:8750
+    python -m piauto.web --host 0.0.0.0 --port 8750
+
+Everything is gated behind a login (default admin/admin — change it on first use).
+The panel runs the bot and edits every config file (checklist, tolerances, supplier
+profiles, PI register, runtime settings).
+"""
+from __future__ import annotations
+
+import argparse
+import functools
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+import uuid
+
+from flask import (Flask, jsonify, request, session, redirect, url_for,
+                   render_template, Response, abort, send_from_directory)
+
+from . import config_store as cs
+from ..erp.fixture_driver import FixtureERPDriver
+from ..runner import run_once
+from ..runlog import RunLog
+from ..report import build_report
+from ..match.engine import load_config
+from ..livecheck import run_live_check, stats_from_results, list_pairs
+from ..winlaunch import run_detached, python_command, kill_matching, release_modifier_keys
+from .. import worker as wk
+from .. import actions
+from .. import execlog
+from .. import dashboard
+from ..erp import grid
+
+app = Flask(__name__, template_folder="templates", static_folder="static")
+# Keep config documents in their written order: the panel GETs a config, edits part of it and POSTs
+# it back, so alphabetising the keys here would rewrite checklist.yaml in a different order than the
+# criteria are verified in (and shuffle the Fields table in the UI).
+app.json.sort_keys = False
+app.config["SECRET_KEY"] = cs.secret_key()
+
+LOG_DIR = os.path.join(cs.ROOT, "logs")
+RUN_LOG = os.path.join(LOG_DIR, "run.jsonl")
+REPORT = os.path.join(LOG_DIR, "report.html")
+CAP_DIR = os.path.join(LOG_DIR, "erp_capture")
+AUTORUN_STATUS = os.path.join(LOG_DIR, "autorun_status.json")
+
+
+def _read_runlog():
+    """Read every JSONL row from the run log (tolerant of bad lines)."""
+    import json
+    rows = []
+    if os.path.exists(RUN_LOG):
+        with open(RUN_LOG, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    try:
+                        rows.append(json.loads(line))
+                    except Exception:
+                        pass
+    return rows
+
+
+# --- auth --------------------------------------------------------------------
+def login_required(fn):
+    @functools.wraps(fn)
+    def wrap(*a, **k):
+        if not session.get("user"):
+            if request.path.startswith("/api/"):
+                return jsonify({"error": "auth required"}), 401
+            return redirect(url_for("login", next=request.path))
+        return fn(*a, **k)
+    return wrap
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if request.method == "POST":
+        data = request.form or request.json or {}
+        if cs.verify_login(data.get("username", ""), data.get("password", "")):
+            session["user"] = data.get("username")
+            session.permanent = True
+            nxt = request.args.get("next") or url_for("index")
+            if request.is_json:
+                return jsonify({"ok": True, "next": nxt, "must_change": cs.ensure_admin().get("must_change", False)})
+            return redirect(nxt)
+        if request.is_json:
+            return jsonify({"error": "invalid credentials"}), 401
+        return render_template("login.html", error="Invalid credentials"), 401
+    return render_template("login.html", error=None)
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+@app.route("/")
+@login_required
+def index():
+    return render_template("index.html", user=session.get("user"))
+
+
+# --- helpers -----------------------------------------------------------------
+def _serialize_result(r):
+    mr = r.get("match")
+    out = {"pi_number": r["pi_number"], "pi_type": r.get("pi_type"),
+           "result": r["result"], "remark": r.get("remark", ""), "error": r.get("error", "")}
+    if mr is not None:
+        out["fields"] = [
+            {"key": f.field_key, "label": f.label, "erp": _s(f.erp_value),
+             "att": _s(f.att_value), "matched": f.matched, "checked": f.checked}
+            for f in mr.field_results]
+    return out
+
+
+def _s(v):
+    if v is None:
+        return None
+    if isinstance(v, (list, tuple)):
+        return ", ".join(map(str, v)) if v else ""
+    return v
+
+
+# --- run ---------------------------------------------------------------------
+@app.route("/api/run", methods=["POST"])
+@login_required
+def api_run():
+    body = request.json or {}
+    settings = cs.get_settings()
+    run_cfg = settings.get("run", {})
+    dry = body.get("dry_run", run_cfg.get("dry_run", True))
+    submitted_by = body.get("submitted_by", run_cfg.get("submitted_by", ""))
+    driver_kind = run_cfg.get("erp_driver", "fixture")
+
+    if driver_kind != "fixture":
+        return jsonify({"error": f"ERP driver '{driver_kind}' is not available from the panel. "
+                                 "Use PI Register & Live to process PIs in the live ERP."}), 400
+
+    os.makedirs(LOG_DIR, exist_ok=True)
+    driver = FixtureERPDriver(cs.abspath(run_cfg.get("fixtures_dir", "data/fixtures")))
+    log = RunLog(RUN_LOG)
+    results = run_once(driver, submitted_by=submitted_by, runlog=log,
+                       cfg=load_config(), dry_run=dry)
+    with open(REPORT, "w", encoding="utf-8") as f:
+        f.write(build_report(results))
+    return jsonify({"summary": log.summary(), "dry_run": dry,
+                    "actions": driver.actions,
+                    "results": [_serialize_result(r) for r in results]})
+
+
+@app.route("/api/check", methods=["POST"])
+@login_required
+def api_check():
+    """Manual start of the live PI check — cross-check every captured ERP/attachment pair
+    (logs/erp_capture/piN_erp.pdf + piN_att.pdf) with the real engine. Read-only on the ERP."""
+    os.makedirs(LOG_DIR, exist_ok=True)
+    pairs = list_pairs(CAP_DIR)
+    if not pairs:
+        return jsonify({"error": "No captured PI pairs found in logs/erp_capture/ "
+                                 "(expected piN_erp.pdf + piN_att.pdf). Capture PIs first."}), 400
+    results = run_live_check(CAP_DIR, REPORT, RUN_LOG, cfg=load_config())
+    return jsonify({"stats": stats_from_results(results),
+                    "results": [_serialize_result(r) for r in results]})
+
+
+@app.route("/api/stats")
+@login_required
+def api_stats():
+    """Live stats from the most recent check (persisted in the run log)."""
+    rows = _read_runlog()
+    total = len(rows)
+    npass = sum(1 for r in rows if r.get("result") == "PASS")
+    nsend = sum(1 for r in rows if r.get("result") == "SEND_BACK")
+    nreview = sum(1 for r in rows if r.get("result") == "REVIEW")
+    nerr = sum(1 for r in rows if r.get("result") == "ERROR")
+    total_value = round(sum((r.get("total_amount") or 0) for r in rows), 2)
+    by_type: dict = {}
+    for r in rows:
+        t = r.get("pi_type", "?")
+        d = by_type.setdefault(t, {"total": 0, "pass": 0})
+        d["total"] += 1
+        if r.get("result") == "PASS":
+            d["pass"] += 1
+    return jsonify({"total": total, "pass": npass, "send_back": nsend, "review": nreview, "error": nerr,
+                    "pass_rate": round(100 * npass / total, 1) if total else 0.0,
+                    "total_value": total_value, "by_type": by_type,
+                    "last_run": rows[-1].get("ts") if rows else None,
+                    "captured_pairs": len(list_pairs(CAP_DIR))})
+
+
+@app.route("/api/dashboard")
+@login_required
+def api_dashboard():
+    """Overview figures, recomputed from the stored validation runs on every request."""
+    return jsonify(dashboard.build(grid.read_cached()))
+
+
+@app.route("/api/executions/<exec_id>/pi/<int:index>/report")
+@login_required
+def api_pi_report(exec_id, index):
+    """One PI's own verification report. The file is looked up in the run's record, never taken
+    from the address, so the URL cannot reach any other file."""
+    if exec_id != os.path.basename(exec_id):
+        abort(404)
+    try:
+        row = execlog.read_meta(exec_id)["pis"][index]
+        n = request.args.get("attempt")              # an earlier attempt kept in the PI's history
+        rel = (row["history"][int(n)] if n is not None else row)["report"]
+        with open(os.path.join(execlog.EXEC_ROOT, exec_id, "reports", os.path.basename(rel)),
+                  encoding="utf-8") as f:
+            return Response(f.read(), mimetype="text/html")
+    except (OSError, ValueError, KeyError, IndexError):
+        return Response("<p style='font-family:sans-serif;padding:20px'>No report was saved for "
+                        "this PI.</p>", mimetype="text/html"), 404
+
+
+def _scan_folder(exec_id, index):
+    if exec_id != os.path.basename(exec_id):
+        abort(404)
+    try:
+        p = execlog.read_meta(exec_id)["pis"][index]
+    except (OSError, ValueError, KeyError, IndexError):
+        abort(404)
+    if request.args.get("attempt") is not None:
+        try:
+            p = p["history"][int(request.args["attempt"])]
+        except (KeyError, IndexError, ValueError):
+            abort(404)
+    folder = os.path.join(execlog.EXEC_ROOT, exec_id, *str(p.get("scan_dir") or "?").split("/"))
+    if not p.get("scan_dir") or not os.path.isdir(folder):
+        abort(404)
+    return folder
+
+
+def _evidence_folder(exec_id, index):
+    if exec_id != os.path.basename(exec_id):
+        abort(404)
+    try:
+        p = execlog.read_meta(exec_id)["pis"][index]
+        if request.args.get("attempt") is not None:
+            p = p["history"][int(request.args["attempt"])]
+    except (OSError, ValueError, KeyError, IndexError):
+        abort(404)
+    folder = os.path.join(execlog.EXEC_ROOT, exec_id, *str(p.get("evidence_dir") or "?").split("/"))
+    if not p.get("evidence_dir") or not os.path.isdir(folder):
+        abort(404)
+    return folder
+
+
+@app.route("/api/executions/<exec_id>/pi/<int:index>/evidence")
+@login_required
+def api_pi_evidence(exec_id, index):
+    """Where every value that differs or is not certain stands in the two documents."""
+    from ..report import evidence_page
+    with open(os.path.join(_evidence_folder(exec_id, index), "evidence.json"), encoding="utf-8") as f:
+        rec = json.load(f)
+    q = f"?attempt={int(request.args['attempt'])}" if request.args.get("attempt") is not None else ""
+    return Response(evidence_page(rec, lambda name: f"evidence/{name}{q}"), mimetype="text/html")
+
+
+@app.route("/api/executions/<exec_id>/pi/<int:index>/evidence/<name>")
+@login_required
+def api_pi_evidence_file(exec_id, index, name):
+    folder = _evidence_folder(exec_id, index)
+    if name not in os.listdir(folder):
+        abort(404)
+    r = send_from_directory(folder, name, as_attachment=not name.lower().endswith((".pdf", ".png", ".jpg", ".jpeg", ".txt", ".json")))
+    r.headers["X-Content-Type-Options"] = "nosniff"
+    return r
+
+
+@app.route("/api/executions/<exec_id>/pi/<int:index>/scan")
+@login_required
+def api_pi_scan(exec_id, index):
+    """How a scanned attachment was read: every check with its readings, next to the original."""
+    from ..report import scan_page
+    with open(os.path.join(_scan_folder(exec_id, index), "ocr.json"), encoding="utf-8") as f:
+        rec = json.load(f)
+    q = f"?attempt={int(request.args['attempt'])}" if request.args.get("attempt") is not None else ""
+    return Response(scan_page(rec, lambda name: f"scan/{name}{q}"), mimetype="text/html")
+
+
+@app.route("/api/executions/<exec_id>/pi/<int:index>/scan/<name>")
+@login_required
+def api_pi_scan_file(exec_id, index, name):
+    folder = _scan_folder(exec_id, index)
+    if name not in os.listdir(folder):
+        abort(404)
+    # shown in the browser only when it is a kind that cannot run anything; everything else is saved
+    shown = name.lower().endswith((".pdf", ".png", ".jpg", ".jpeg", ".txt", ".json"))
+    r = send_from_directory(folder, name, as_attachment=not shown)
+    r.headers["X-Content-Type-Options"] = "nosniff"
+    return r
+
+
+@app.route("/api/erp/ready")
+@login_required
+def api_erp_ready():
+    """Report whether the ERP auto-start is ready (credentials stored, URL/user configured)."""
+    from ..erp.credentials import has_credential
+    s = cs.get_settings()
+    erp = s.get("erp", {}) or {}
+    users = erp.get("users", []) or []
+    return jsonify({
+        "user": (users[0] if users else "") or "",
+        "cred_configured": has_credential(1, s),
+        "url": erp.get("url") or "http://ERP-HOST:8888/forms/frmservlet?config=ananta",
+        "autostart_available": os.path.exists(os.path.join(cs.ROOT, "erp_autostart.py")),
+    })
+
+
+@app.route("/api/erp/start", methods=["POST"])
+@login_required
+def api_erp_start():
+    """Trigger the ERP auto-start: open Safari and (unless open_only) auto-log-in from the vault.
+
+    The login runs in a detached process on this (interactive, unlocked) desktop. The password is
+    read from Windows Credential Manager by the driver — never handled here.
+    """
+    body = request.json or {}
+    open_only = bool(body.get("open_only", False))
+    script = os.path.join(cs.ROOT, "erp_autostart.py")
+    if not os.path.exists(script):
+        return jsonify({"error": "erp_autostart.py not found"}), 500
+    # Launch in the interactive user session (outside this panel's sandbox Job object), so Safari's
+    # Java plug-in can start — a direct child of a sandboxed panel shows "Missing Plug-in".
+    flags = ["--open-only"] if open_only else []
+    ok, msg = run_detached(python_command("erp_autostart.py", *flags), taskname="PiAutoErpStart")
+    if not ok:
+        try:  # fallback: direct spawn (fine when the panel itself runs in a normal session)
+            subprocess.Popen([sys.executable, script] + flags, cwd=cs.ROOT,
+                             creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+            msg = "launched (direct)"
+        except Exception as e:
+            return jsonify({"error": f"{msg}; fallback failed: {type(e).__name__}: {e}"}), 500
+    return jsonify({"started": True, "open_only": open_only, "detail": msg,
+                    "mode": "Open Safari only" if open_only else "Open Safari + auto-login"})
+
+
+@app.route("/api/erp/autorun", methods=["POST"])
+@login_required
+def api_erp_autorun():
+    """Trigger the full one-click pipeline (open Safari -> login -> capture -> cross-check).
+
+    Spawns autorun.py detached on this interactive desktop; progress streams to
+    logs/autorun_status.json, which the UI polls via /api/erp/autorun_status. Accepts
+    {simulate, skip_login, open_only, max_pis}. The password is never handled here — the
+    desktop driver reads it from Windows Credential Manager inside the detached process.
+    """
+    body = request.json or {}
+    script = os.path.join(cs.ROOT, "autorun.py")
+    if not os.path.exists(script):
+        return jsonify({"error": "autorun.py not found"}), 500
+    flags = []
+    if body.get("simulate"):
+        flags.append("--simulate")
+    if body.get("skip_login"):
+        flags.append("--skip-login")
+    if body.get("open_only"):
+        flags.append("--open-only")
+    try:
+        flags += ["--max-pis", str(int(body.get("max_pis", 10)))]
+    except (TypeError, ValueError):
+        pass
+    # A live run drives Safari + the Java applet, so it must run in the interactive user session,
+    # outside this panel's sandbox Job object. Simulate needs no browser, so a direct spawn is fine.
+    if body.get("simulate"):
+        ok, msg = False, "simulate: direct"
+    else:
+        ok, msg = run_detached(python_command("autorun.py", *flags), taskname="PiAutoAutorun")
+    if not ok:
+        try:
+            subprocess.Popen([sys.executable, script] + flags, cwd=cs.ROOT,
+                             creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+            msg = (msg + "; " if msg else "") + "launched (direct)"
+        except Exception as e:
+            return jsonify({"error": f"{type(e).__name__}: {e}"}), 500
+    return jsonify({"started": True, "detail": msg, "simulate": bool(body.get("simulate")),
+                    "skip_login": bool(body.get("skip_login"))})
+
+
+@app.route("/api/erp/autorun_stop", methods=["POST"])
+@login_required
+def api_erp_autorun_stop():
+    """Stop a running chain: end the scheduled task, kill the autorun process, mark status stopped."""
+    from ..winlaunch import stop_autorun
+    killed = stop_autorun()
+    try:
+        import json
+        import time as _t
+        if os.path.exists(AUTORUN_STATUS):
+            with open(AUTORUN_STATUS, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            if d.get("state") == "running":
+                d["state"] = "error"
+                d["message"] = "Stopped by user"
+                d["finished"] = _t.strftime("%Y-%m-%d %H:%M:%S")
+                for s in d.get("stages", []):
+                    if s.get("state") == "running":
+                        s["state"] = "error"
+                        s["message"] = "stopped"
+                with open(AUTORUN_STATUS, "w", encoding="utf-8") as f:
+                    json.dump(d, f, indent=2)
+    except Exception:
+        pass
+    return jsonify({"stopped": True, "killed": killed})
+
+
+@app.route("/api/erp/autorun_status")
+@login_required
+def api_erp_autorun_status():
+    """Return the live autorun progress (logs/autorun_status.json), or a resting state."""
+    import json
+    if not os.path.exists(AUTORUN_STATUS):
+        return jsonify({"state": "idle", "stages": [], "message": "No run yet."})
+    try:
+        with open(AUTORUN_STATUS, "r", encoding="utf-8") as f:
+            return jsonify(json.load(f))
+    except Exception as e:
+        return jsonify({"state": "idle", "stages": [],
+                        "message": f"status unreadable: {type(e).__name__}"})
+
+
+# =====================================================================================
+# Bulk selection / live dashboard / live logs  (thin client to the worker)
+# =====================================================================================
+def _worker_alive() -> bool:
+    return wk.worker_status().get("state") in ("idle", "busy")
+
+
+def _launch_worker():
+    flags = (getattr(subprocess, "DETACHED_PROCESS", 0)
+             | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    subprocess.Popen([sys.executable, "-m", "piauto.worker"], cwd=cs.ROOT, creationflags=flags,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, close_fds=True)
+
+
+def _refresh_worker() -> bool:
+    """Before a job is queued: end a worker that was started before the program was last changed, so
+    the job runs on the current version. Only an idle one with nothing waiting, never a run."""
+    st = wk.worker_status()
+    if (st.get("state") != "idle" or st.get("pid") == os.getpid() or st.get("code") == wk.code_stamp()
+            or wk.read_running() or wk.list_queue()):
+        return False
+    try:
+        os.kill(st["pid"], signal.SIGTERM)
+    except OSError:
+        return False
+    for _ in range(50):
+        if wk.worker_status()["state"] == "stopped":
+            break
+        time.sleep(0.02)
+    return True
+
+
+def _kick_worker(simulate: bool, settings: dict) -> str:
+    """Make sure *something* drains the queue. A live run must execute OUTSIDE this panel's sandbox
+    (so the Java ERP can be driven), so route it through a detached process; a fixture/simulate run
+    has no browser and runs fine in a background thread here."""
+    if _worker_alive():
+        return "worker daemon running"
+    driver = (settings.get("run", {}) or {}).get("erp_driver", "fixture")
+    if simulate or driver != "desktop":
+        threading.Thread(target=wk.process_one, kwargs={"settings": settings},
+                         daemon=True).start()
+        return "processing in background"
+    # Launch a persistent daemon (not --once): it drains the WHOLE queue one job at a time and stays
+    # alive idle for later clicks. Prefer a DIRECT detached child — it runs in THIS panel's session,
+    # so when the panel itself runs in a normal interactive session the worker can reach the ERP
+    # desktop (Task Scheduler launches reported success but produced no desktop-capable worker). Task
+    # Scheduler is the fallback (for a sandboxed panel); an in-process thread is the last resort.
+    try:
+        _launch_worker()
+        return "launched worker (direct)"
+    except Exception as e:  # noqa: BLE001
+        direct_err = f"{type(e).__name__}: {e}"
+    ok, msg = run_detached(f'"{sys.executable}" -m piauto.worker', taskname="PiAutoWorker",
+                           cleanup=True)
+    if ok:
+        return f"launched detached worker (direct failed: {direct_err})"
+    threading.Thread(target=wk.process_one, kwargs={"settings": settings}, daemon=True).start()
+    return "direct+detached launch failed; processing in background"
+
+
+@app.route("/api/pis/fetch", methods=["POST"])
+@login_required
+def api_pis_fetch():
+    """Re-pull the submitted-PI list FRESH from the ERP register (spec feature 1; user: always
+    update on login + Submitted-By filter). No PDFs are opened/downloaded to build this list.
+    On the live host the strategy is 'auto' (Java Access Bridge, OCR fallback); without a live ERP
+    it uses the fixture list so the panel is usable here."""
+    body = request.json or {}
+    s = cs.get_settings()
+    erp = s.get("erp", {}) or {}
+    driver = (s.get("run", {}) or {}).get("erp_driver", "fixture")
+    # Prefer an explicit request strategy, then the configured erp.grid_strategy (e.g. "export" =
+    # the native Excel export, the user's chosen live path), else a driver-based default.
+    default_strategy = erp.get("grid_strategy") or ("auto" if driver == "desktop" else "fixture")
+    strategy = body.get("strategy") or default_strategy
+    submitted_by = body.get("submitted_by", (s.get("run", {}) or {}).get("submitted_by", ""))
+    try:
+        records = grid.list_submitted_pis(settings=s, strategy=strategy)
+    except Exception as e:
+        return jsonify({"error": f"Could not read the PI Register ({type(e).__name__}: {e}). "
+                        "On the ERP host, open the register + apply the Submitted-By filter, then "
+                        "calibrate grid extraction (python -m piauto.erp.grid --probe)."}), 400
+    return jsonify({"records": [r.to_dict() for r in records], "count": len(records),
+                    "strategy": strategy, "submitted_by": submitted_by})
+
+
+@app.route("/api/pis/import", methods=["POST"])
+@login_required
+def api_pis_import():
+    """Spec feature 1: import an Excel register export the user uploads, validate it, and show its
+    PIs in the selection table. Reuses the native-export parser (grid.records_from_export_file), so
+    the file must be a PI Register 'Excel >>' export (.xlsx) with the PI_ID header + ENTRY_NO column.
+    The parsed list becomes the current snapshot (logs/pi_list.json) that 'Process selected' then
+    runs over HTTP (keyed on ENTRY_NO). No ERP is touched and no PDFs are opened here."""
+    f = request.files.get("file")
+    if not f or not f.filename:
+        return jsonify({"error": "No file uploaded."}), 400
+    if not f.filename.lower().endswith((".xlsx", ".xlsm")):
+        return jsonify({"error": "Please upload an .xlsx file exported from the PI Register."}), 400
+    dest = os.path.join(cs.ROOT, "logs", "erp_capture", "pi_register_upload.xlsx")
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    try:
+        f.save(dest)
+        records = grid.records_from_export_file(dest)
+    except Exception as e:  # noqa: BLE001 - surface any parse/save failure to the panel
+        return jsonify({"error": f"Could not read the Excel ({type(e).__name__}: {e}). It must be a "
+                        "PI Register export with a PI_ID header row."}), 400
+    if not records:
+        return jsonify({"error": "No PI rows found in the Excel (no PI_ID values)."}), 400
+    grid.write_cache(records)
+    return jsonify({"records": [r.to_dict() for r in records], "count": len(records),
+                    "source": "excel-import", "filename": f.filename})
+
+
+@app.route("/api/pis/list")
+@login_required
+def api_pis_list():
+    """The last fetched snapshot (display only; a fresh fetch always re-pulls and overwrites it)."""
+    return jsonify({"records": grid.read_cached()})
+
+
+@app.route("/api/jobs", methods=["GET", "POST"])
+@login_required
+def api_jobs():
+    if request.method == "POST":
+        body = request.json or {}
+        selected = body.get("selected_pis", "all")
+        if isinstance(selected, list) and not selected:
+            return jsonify({"error": "No PIs selected."}), 400
+        busy = wk.active_ids()
+        skipped = 0
+        if isinstance(selected, list):
+            keep = [i for i in dict.fromkeys(selected) if i not in busy and "*" not in busy]
+            skipped = len(selected) - len(keep)
+            selected = keep
+        if not selected or (selected == "all" and busy):
+            return jsonify({"error": "These PIs are already queued or being processed."}), 409
+        _refresh_worker()
+        s = cs.get_settings()
+        erp = s.get("erp", {}) or {}
+        driver = (s.get("run", {}) or {}).get("erp_driver", "fixture")
+        # Run live (not simulate) when the background HTTP path is armed (background + a captured
+        # report URL template) or the desktop driver is selected; otherwise simulate over the
+        # already-captured pairs. So until the Reports URL is captured live, jobs stay safe/simulated.
+        live = bool(erp.get("background") and erp.get("report_url_template")) or driver == "desktop"
+        simulate = bool(body.get("simulate", not live))
+        # Login mode (both feed the SAME engine): "manual" (default) => the user has already signed
+        # in and opened the register, so skip auto-login and start from that ready state; "auto"
+        # => the desktop driver logs in itself. Honored only on a live desktop run.
+        login_mode = (body.get("login_mode") or "manual").lower()
+        skip_login = bool(body.get("skip_login")) or login_mode == "manual"
+        job = wk.enqueue_job("manual", submitted_by=body.get("submitted_by", ""),
+                             selected_pis=selected, selected_rows=body.get("selected_rows"), simulate=simulate,
+                             skip_login=skip_login, by=session.get("user") or "",
+                             title=body.get("title", "Manual run (%s login)" % login_mode))
+        detail = _kick_worker(simulate, s)
+        if skipped:
+            detail += f"; {skipped} already queued and not added again"
+        return jsonify({"job": job, "detail": detail})
+    return jsonify({"queue": wk.list_queue(), "running": wk.read_running(),
+                    "done": wk.list_done(20)})
+
+
+_RETRY_LOCK = threading.Lock()
+
+
+@app.route("/api/pis/retry", methods=["POST"])
+@login_required
+def api_pi_retry():
+    """Check failed PIs again: one ({"exec_id", "index"}) or several ({"items": [...]}), one after
+    the other. Read-only on the ERP, like every other check."""
+    body = request.json or {}
+    _refresh_worker()
+    if "items" not in body:
+        job, error, code = _queue_retry(body.get("exec_id"), body.get("index"))
+        if error:
+            return jsonify({"error": error}), code
+        return jsonify({"job": job, "detail": _kick_worker(job["simulate"], cs.get_settings())})
+    items = body["items"]
+    if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
+        return jsonify({"error": "No PIs selected."}), 400
+    queued, skipped, batch = [], [], uuid.uuid4().hex[:8]
+    for it in items:
+        job, error, _ = _queue_retry(it.get("exec_id"), it.get("index"), batch)
+        if error:
+            skipped.append(error)
+        else:
+            queued.append(job)
+    if not queued:
+        return jsonify({"error": skipped[0]}), 409
+    return jsonify({"jobs": queued, "skipped": skipped,
+                    "detail": _kick_worker(queued[0]["simulate"], cs.get_settings())})
+
+
+def _queue_retry(exec_id, index, batch=None):
+    """(job, None, 200), or (None, why not, http status)."""
+    exec_id = str(exec_id or "")
+    try:
+        index = int(index)
+        if exec_id != os.path.basename(exec_id) or index < 0:
+            raise ValueError
+        meta = execlog.read_meta(exec_id)
+        row = meta["pis"][index]
+    except (OSError, ValueError, TypeError, KeyError, IndexError):
+        return None, "This PI was not found in the run.", 404
+    pi = row.get("pi_number") or ""
+    if not execlog.retryable(row) and not wk.retry_pending(pi):
+        return None, f"{pi} has no failed check to retry.", 409
+    s = cs.get_settings()
+    simulate = bool(meta.get("simulate")) or (s.get("run", {}) or {}).get("erp_driver") != "desktop"
+    with _RETRY_LOCK:                                # two clicks at once must queue one retry
+        if wk.retry_pending(pi):
+            return None, f"{pi} is already being checked.", 409
+        job = wk.enqueue_job("manual", selected_pis=[row.get("id") or pi], simulate=simulate,
+                             skip_login=True, title=f"Retry {pi}", batch=batch, by=session.get("user") or "",
+                             retry_of={"exec_id": exec_id, "index": index, "pi_number": pi})
+    return job, None, 200
+
+
+@app.route("/api/jobs/control", methods=["POST"])
+@login_required
+def api_jobs_control():
+    """Pause / resume / stop the current job, or rerun a prior execution's selection."""
+    body = request.json or {}
+    cmd = body.get("command")
+    if cmd == "rerun":
+        src = body.get("exec_id")
+        try:
+            meta = execlog.read_meta(src)
+        except Exception:
+            return jsonify({"error": "execution not found"}), 404
+        sel = meta.get("selected") or "all"
+        s = cs.get_settings()
+        simulate = (s.get("run", {}) or {}).get("erp_driver") != "desktop"
+        job = wk.enqueue_job("manual", submitted_by=meta.get("submitted_by", ""),
+                             selected_pis=sel or "all", simulate=simulate, source_exec=src, by=session.get("user") or "",
+                             title=f"Rerun of {src}")
+        detail = _kick_worker(simulate, s)
+        return jsonify({"job": job, "detail": detail})
+    if cmd not in ("pause", "resume", "stop"):
+        return jsonify({"error": "command must be pause|resume|stop|rerun"}), 400
+    run = wk.read_running()
+    if not run:
+        return jsonify({"error": "Nothing is running."}), 409
+    if cmd == "stop":
+        return jsonify({"ok": True, "command": "stop", **_stop_run(run)})
+    wk.send_control(cmd)
+    # Answer once the worker has actually done it, so the page never claims a pause that is not real.
+    want = "paused" if cmd == "pause" else "running"
+    return jsonify({"ok": True, "command": cmd, "state": _wait_state(run, lambda st: st == want)})
+
+
+# --- pass / send back in the ERP -------------------------------------------------
+def _actions_view(exec_id="") -> dict:
+    active = wk.active_job_ids()
+    past = actions.history(active)
+    out = {"enabled": actions.enabled(), "tasks": actions.TASKS, "exec_id": exec_id, "plan": [],
+           "log": [e for e in past if e.get("action") in actions.TASKS or e.get("action") == "switch"][:200]}
+    if exec_id:
+        meta = execlog.read_meta(exec_id)
+        out["running"] = meta.get("state") in ("running", "paused", "stopping")
+        out["plan"] = actions.plan(exec_id, cap_dir=CAP_DIR, meta=meta, past=past)
+        out["batch"] = actions.batch(past, exec_id)
+    return out
+
+
+@app.route("/api/actions")
+@login_required
+def api_actions():
+    """The switch, what would be done for each PI of a run, and what has been done so far."""
+    exec_id = request.args.get("exec_id") or ""
+    if exec_id != os.path.basename(exec_id):
+        return jsonify({"error": "execution not found"}), 404
+    try:
+        return jsonify(_actions_view(exec_id))
+    except (OSError, ValueError, KeyError):
+        return jsonify({"error": "execution not found"}), 404
+
+
+@app.route("/api/actions/switch", methods=["POST"])
+@login_required
+def api_actions_switch():
+    on = (request.json or {}).get("enabled")
+    if not isinstance(on, bool):
+        return jsonify({"error": "enabled must be true or false"}), 400
+    return jsonify({"enabled": actions.set_enabled(on, session.get("user") or "")})
+
+
+@app.route("/api/actions/summary", methods=["POST"])
+@login_required
+def api_actions_summary():
+    """What will happen to the selected PIs, before anything happens: {"exec_id", "indexes": [...]}. Their
+    saved documents are cross-checked once more. This only reads; nothing is queued."""
+    body = request.json or {}
+    exec_id, wanted = str(body.get("exec_id") or ""), body.get("indexes")
+    if not isinstance(wanted, list) or not wanted or not all(type(i) is int for i in wanted):
+        return jsonify({"error": "Select at least one PI."}), 400
+    try:
+        if exec_id != os.path.basename(exec_id):
+            raise ValueError
+        view, meta = _actions_view(exec_id), execlog.read_meta(exec_id)
+    except (OSError, ValueError, KeyError):
+        return jsonify({"error": "This run was not found."}), 404
+    if view["running"]:
+        return jsonify({"error": "This run is still working. Wait until it has finished."}), 409
+    rows = []
+    for r in view["plan"]:
+        if r["index"] in wanted:
+            p = meta["pis"][r["index"]]
+            why = actions.recheck(p, r, CAP_DIR) if r["action"] else r["reason"]
+            rows.append({**r, "action": None, "remark": "", "reason": why} if why else r)
+    n = lambda a: sum(1 for r in rows if r["action"] == a)
+    return jsonify({"exec_id": exec_id, "enabled": view["enabled"], "tasks": actions.TASKS, "rows": rows,
+                    "pass": n(actions.PASS), "send_back": n(actions.SEND_BACK), "left_out": n(None)})
+
+
+@app.route("/api/actions/confirm", methods=["POST"])
+@login_required
+def api_actions_confirm():
+    """The user confirmed this exact list: {"exec_id", "items": [{"index", "action", "remark"}]}.
+    Every item must still be what the server itself decides, or nothing is queued at all. The exception
+    is an item with "by_hand": true, a send back the user chose with a remark of their own."""
+    body = request.json or {}
+    exec_id, items = str(body.get("exec_id") or ""), body.get("items")
+    if not actions.enabled():
+        return jsonify({"error": "Automated PI actions are OFF. Switch them ON first."}), 409
+    if (cs.get_settings().get("run", {}) or {}).get("erp_driver") != "desktop":
+        return jsonify({"error": "The live ERP is not selected in Settings."}), 409
+    if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
+        return jsonify({"error": "No PIs were confirmed."}), 400
+    with _RETRY_LOCK:                                # two clicks at once must queue one job
+        try:
+            if exec_id != os.path.basename(exec_id):
+                raise ValueError
+            view, meta = _actions_view(exec_id), execlog.read_meta(exec_id)
+        except (OSError, ValueError, KeyError):
+            return jsonify({"error": "This run was not found."}), 404
+        if view["running"]:
+            return jsonify({"error": "This run is still working. Wait until it has finished."}), 409
+        by_index, chosen = {r["index"]: r for r in view["plan"]}, {}
+        known = {"latest": actions._latest(execlog.EXEC_ROOT), "past": actions.history(wk.active_job_ids())}
+        for it in items:
+            r = by_index.get(it.get("index"))
+            if r and it.get("by_hand") is True and it.get("action") == actions.SEND_BACK and r["index"] not in chosen:
+                own = (actions.by_hand(meta, r["index"], it.get("remark"), **known) if r["by_hand"]
+                       else {"action": None, "reason": r["reason"]})
+                if not own["action"]:
+                    return jsonify({"error": f"{r['pi_number']}: {own['reason']}. Nothing was done."}), 409
+                chosen[r["index"]] = {**r, **own}
+                continue
+            r = r and {**r, "by_hand": False}
+            if (r is None or not r["action"] or r["index"] in chosen or it.get("action") != r["action"]
+                    or it.get("remark") != r["remark"]):
+                name = r["pi_number"] if r else "A PI"
+                return jsonify({"error": f"{name}: the list has changed. " + ((r or {}).get("reason") or "")
+                                + " Nothing was done; look at the list again."}), 409
+            chosen[r["index"]] = r
+        by, stamp = session.get("user") or "", uuid.uuid4().hex[:10]
+        todo = [{"id": f"act-{stamp}-{i}", "index": i, "pi_number": r["pi_number"], "status": r["status"],
+                 "action": r["action"], "task": actions.TASKS[r["action"]], "remark": r["remark"], "by": by,
+                 "by_hand": r["by_hand"]}
+                for i, r in sorted(chosen.items())]
+        _refresh_worker()
+        job = wk.enqueue_job("manual", selected_pis=[], skip_login=True, by=by,
+                             title=f"ERP actions for {len(todo)} PI(s)", actions={"exec_id": exec_id, "items": todo})
+        for it in todo:
+            actions.record({**it, "exec_id": exec_id, "job_id": job["job_id"], "result": "confirmed",
+                            "message": "Confirmed, waiting for its turn"})
+    return jsonify({"job": job, "count": len(todo), "detail": _kick_worker(False, cs.get_settings())})
+
+
+@app.route("/api/actions/retry", methods=["POST"])
+@login_required
+def api_actions_retry():
+    """One pass or send back that did not succeed, once more: {"exec_id", "index"}. The same action and remark,
+    decided anew. When Save had been pressed, the worker first asks the PI Register what became of it."""
+    body = request.json or {}
+    exec_id, index = str(body.get("exec_id") or ""), body.get("index")
+    if not actions.enabled():
+        return jsonify({"error": "Automated PI actions are OFF. Switch them ON first."}), 409
+    if (cs.get_settings().get("run", {}) or {}).get("erp_driver") != "desktop":
+        return jsonify({"error": "The live ERP is not selected in Settings."}), 409
+    with _RETRY_LOCK:                                # two clicks at once must queue one retry
+        try:
+            if exec_id != os.path.basename(exec_id) or type(index) is not int or index < 0:
+                raise ValueError
+            meta = execlog.read_meta(exec_id)
+            p = meta["pis"][index]
+        except (OSError, ValueError, KeyError, IndexError):
+            return jsonify({"error": "This PI was not found in the run."}), 404
+        if meta.get("state") in ("running", "paused", "stopping"):
+            return jsonify({"error": "This run is still working. Wait until it has finished."}), 409
+        now = actions.retry_of(meta, index, latest=actions._latest(execlog.EXEC_ROOT),
+                               past=actions.history(wk.active_job_ids()), cap_dir=CAP_DIR)
+        if not now["action"]:
+            return jsonify({"error": f"{p.get('pi_number')}: {now['reason']}."}), 409
+        by = session.get("user") or ""
+        it = {"id": f"act-{uuid.uuid4().hex[:10]}-{index}", "index": index, "pi_number": p["pi_number"],
+              "status": p["status"], "action": now["action"], "task": actions.TASKS[now["action"]],
+              "remark": now["remark"], "by": by, "by_hand": now["by_hand"], "again": True}
+        _refresh_worker()
+        job = wk.enqueue_job("manual", selected_pis=[], skip_login=True, by=by, title=f"Retry the ERP action of {p['pi_number']}",
+                             actions={"exec_id": exec_id, "items": [it]})
+        actions.record({**it, "exec_id": exec_id, "job_id": job["job_id"], "result": "confirmed",
+                        "message": "Retry requested, waiting for its turn"})
+    return jsonify({"job": job, "count": 1, "detail": _kick_worker(False, cs.get_settings())})
+
+
+@app.route("/api/actions/log.csv")
+@login_required
+def api_actions_csv():
+    rows = [e for e in actions.history(wk.active_job_ids()) if e.get("action") in actions.TASKS]
+    return Response("\ufeff" + actions.to_csv(rows), mimetype="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="erp_actions.csv"'})
+
+
+def _wait_state(run, reached, seconds=1.0):
+    """The run's state as soon as ``reached(state)`` is true, or whatever it is after ``seconds``."""
+    end, state = time.time() + seconds, None
+    while True:
+        try:
+            state = execlog.read_meta(run["exec_id"])["state"]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        if reached(state) or time.time() >= end:
+            return state
+        time.sleep(0.02)
+
+
+def _stop_run(run) -> dict:
+    """Stop the running job now. The worker checks for this before every click and key and lets go
+    within a fraction of a second. If it is deep inside a download or a scan it cannot answer, and
+    then its process is ended."""
+    wk.drop_batch(run.get("batch"))                    # the other PIs selected for this retry
+    wk.send_control("stop")
+    state = _wait_state(run, lambda st: st not in ("running", "paused", None))
+    if state not in ("running", "paused", None):
+        return {"state": state, "terminated": 0}
+    status = wk.worker_status()
+    pid = status.get("pid")
+    if pid == os.getpid():                             # a re-check of saved files inside this panel
+        return {"state": state, "terminated": 0}       # it stops at its next step
+    killed = 0
+    if status.get("state") in ("idle", "busy"):        # fresh heartbeat: this pid is the worker
+        try:
+            os.kill(pid, signal.SIGTERM)               # on Windows this ends the process at once
+            killed = 1
+        except OSError:
+            pass
+    if not killed:
+        killed = kill_matching("piauto.worker")
+    release_modifier_keys()
+    try:
+        execlog.force_state(run["exec_id"], "stopped", "Stopped by user")
+    except (OSError, ValueError, KeyError):
+        pass
+    for p in (wk.RUNNING, wk.CONTROL):                 # clear stale state so the fresh worker is clean
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+    _launch_worker()                                   # keeps the queue going
+    return {"state": "stopped", "terminated": killed}
+
+
+@app.route("/api/worker/status")
+@login_required
+def api_worker_status():
+    return jsonify({"worker": wk.worker_status(), "queue": wk.list_queue(),
+                    "running": wk.read_running(), "control": wk.read_control()})
+
+
+@app.route("/api/executions")
+@login_required
+def api_executions():
+    return jsonify(execlog.list_executions(limit=int(request.args.get("limit", 100))))
+
+
+@app.route("/api/executions/<exec_id>")
+@login_required
+def api_execution(exec_id):
+    try:
+        meta = execlog.read_meta(exec_id)
+    except Exception:
+        return jsonify({"error": "execution not found"}), 404
+    since = int(request.args.get("since", 0))
+    return jsonify({"meta": meta, "events": execlog.read_events(exec_id, since_seq=since)})
+
+
+@app.route("/api/executions/<exec_id>/events")
+@login_required
+def api_execution_events(exec_id):
+    """Polling fallback for the log/dashboard when SSE is unavailable."""
+    since = int(request.args.get("since", 0))
+    try:
+        meta = execlog.read_meta(exec_id)
+    except Exception:
+        return jsonify({"error": "execution not found"}), 404
+    return jsonify({"events": execlog.read_events(exec_id, since_seq=since), "meta": meta})
+
+
+def _active_exec_id() -> str:
+    run = wk.read_running()
+    if run and run.get("exec_id"):
+        return run["exec_id"]
+    return execlog.latest_exec_id()
+
+
+@app.route("/api/stream/active")
+@app.route("/api/stream/<exec_id>")
+@login_required
+def api_stream(exec_id=None):
+    """Server-Sent Events: push every new backend event (and a meta snapshot) live, no polling.
+    ``since`` lets a reconnecting client (page refresh) resume with no loss or duplication."""
+    exec_id = exec_id or _active_exec_id()
+    since = int(request.args.get("since", 0))
+
+    def gen():
+        last, sent, quiet = since, None, 0.0
+        if not exec_id:
+            yield "event: end\ndata: {}\n\n"
+            return
+        deadline = time.time() + 1800           # safety cap; the browser reconnects and resumes
+        while time.time() < deadline:
+            try:
+                meta = execlog.read_meta(exec_id)   # before the events, so 'done' is never early
+                for ev in execlog.read_events(exec_id, since_seq=last):
+                    last = ev["seq"]
+                    yield "data: " + json.dumps(ev, ensure_ascii=False) + "\n\n"
+                snap = json.dumps(meta, ensure_ascii=False)
+                if snap != sent:                    # push each stage change as soon as it is saved
+                    sent, quiet = snap, 0.0
+                    yield "event: meta\ndata: " + snap + "\n\n"
+                if meta.get("state") in ("done", "error", "stopped"):
+                    yield "event: end\ndata: {}\n\n"
+                    return
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.4)
+            quiet += 0.4
+            if quiet >= 10:                         # keep-alive; also notices a closed page
+                quiet = 0.0
+                yield ": waiting\n\n"
+
+    return Response(gen(), mimetype="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no",
+                             "Connection": "keep-alive"})
+
+
+@app.route("/api/executions/<exec_id>/report")
+@login_required
+def api_execution_report(exec_id):
+    p = os.path.join(execlog.EXEC_ROOT, exec_id, "report.html")
+    if not os.path.exists(p):
+        return Response("<p style='font-family:sans-serif;padding:20px'>No report for this "
+                        "execution.</p>", mimetype="text/html")
+    with open(p, "r", encoding="utf-8") as f:
+        return Response(f.read(), mimetype="text/html")
+
+
+def _export_rows(exec_id):
+    return execlog.read_events(exec_id)
+
+
+@app.route("/api/executions/<exec_id>/logs.txt")
+@login_required
+def api_logs_txt(exec_id):
+    lines = [f"{e['ts']}  {e['level']:<7} {e['stage']:<8} "
+             f"{(e['pi'] or ''):<16} | {e['message']}" for e in _export_rows(exec_id)]
+    return Response("\n".join(lines) or "(no events)", mimetype="text/plain",
+                    headers={"Content-Disposition": f'attachment; filename="{exec_id}.txt"'})
+
+
+@app.route("/api/executions/<exec_id>/logs.csv")
+@login_required
+def api_logs_csv(exec_id):
+    import csv
+    import io
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["seq", "ts", "level", "stage", "pi", "message", "detail"])
+    for e in _export_rows(exec_id):
+        w.writerow([e["seq"], e["ts"], e["level"], e["stage"], e.get("pi", ""),
+                    e["message"], json.dumps(e.get("detail")) if e.get("detail") else ""])
+    return Response(buf.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{exec_id}.csv"'})
+
+
+@app.route("/api/executions/<exec_id>/logs.html")
+@login_required
+def api_logs_html(exec_id):
+    """Printable log view (Export PDF = the browser's print-to-PDF, the same pattern as the report)."""
+    try:
+        meta = execlog.read_meta(exec_id)
+    except Exception:
+        return Response("<p>execution not found</p>", mimetype="text/html"), 404
+    colors = {"INFO": "#334155", "SUCCESS": "#166534", "WARNING": "#92400e", "ERROR": "#991b1b"}
+    rows = []
+    for e in _export_rows(exec_id):
+        c = colors.get(e["level"], "#334155")
+        detail = ("<div style='color:#64748b;font-size:11px;margin-left:12px'>"
+                  + _html_escape(json.dumps(e["detail"])) + "</div>") if e.get("detail") else ""
+        rows.append(f"<tr><td style='white-space:nowrap;color:#64748b'>{e['ts']}</td>"
+                    f"<td style='color:{c};font-weight:600'>{e['level']}</td>"
+                    f"<td>{_html_escape(e['stage'])}</td><td>{_html_escape(e.get('pi') or '')}</td>"
+                    f"<td>{_html_escape(e['message'])}{detail}</td></tr>")
+    html = (f"<!doctype html><meta charset='utf-8'><title>Logs {exec_id}</title>"
+            "<style>body{font-family:-apple-system,Segoe UI,sans-serif;padding:24px;font-size:12px}"
+            "h1{font-size:16px}table{border-collapse:collapse;width:100%}"
+            "td,th{border-bottom:1px solid #e2e8f0;padding:4px 8px;text-align:left;vertical-align:top}"
+            "</style>"
+            f"<h1>Execution log — {_html_escape(exec_id)}</h1>"
+            f"<p>{_html_escape(meta.get('title',''))} · {meta.get('mode')} · state {meta.get('state')} · "
+            f"started {meta.get('started')}</p>"
+            "<table><thead><tr><th>Time</th><th>Level</th><th>Stage</th><th>PI</th><th>Message</th>"
+            "</tr></thead><tbody>" + "".join(rows) + "</tbody></table>")
+    return Response(html, mimetype="text/html")
+
+
+def _html_escape(s):
+    return (str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+
+def _newest_report():
+    """(path, exec_id, changed) of the run report that changed last: a run that just ended, or an
+    earlier run in which a PI was just retried."""
+    best = ("", "", 0.0)
+    try:
+        for d in os.scandir(execlog.EXEC_ROOT):
+            p = os.path.join(d.path, "report.html")
+            if os.path.exists(p) and os.path.getmtime(p) > best[2]:
+                best = (p, d.name, os.path.getmtime(p))
+    except OSError:
+        pass
+    # logs/report.html is a copy of the latest run's; it only leads after a run without a record
+    if os.path.exists(REPORT) and os.path.getmtime(REPORT) > best[2] + 5:
+        best = (REPORT, "", os.path.getmtime(REPORT))
+    return best
+
+
+@app.route("/api/report")
+@login_required
+def api_report():
+    path = _newest_report()[0]
+    if not path:
+        return Response("<p style='font-family:sans-serif;padding:20px'>No report yet — run the bot first.</p>",
+                        mimetype="text/html")
+    with open(path, "r", encoding="utf-8") as f:
+        return Response(f.read(), mimetype="text/html")
+
+
+@app.route("/api/report/info")
+@login_required
+def api_report_info():
+    """Which report is shown and when it changed; the page asks this to stay up to date."""
+    _, exec_id, changed = _newest_report()
+    started = ""
+    if exec_id:
+        try:
+            started = execlog.read_meta(exec_id).get("started") or ""
+        except (OSError, ValueError):
+            pass
+    return jsonify({"exec_id": exec_id, "started": started, "changed": changed})
+
+
+@app.route("/api/runs")
+@login_required
+def api_runs():
+    limit = int(request.args.get("limit", 200))
+    rows = []
+    if os.path.exists(RUN_LOG):
+        import json
+        with open(RUN_LOG, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    try:
+                        rows.append(json.loads(line))
+                    except Exception:
+                        pass
+    return jsonify(rows[-limit:][::-1])
+
+
+# --- config CRUD -------------------------------------------------------------
+@app.route("/api/config/checklist", methods=["GET", "POST"])
+@login_required
+def api_checklist():
+    if request.method == "POST":
+        cs.write_yaml(cs.CHECKLIST, request.json,
+                      header="# Verification checklist & tolerances — managed by the superadmin panel.")
+        return jsonify({"ok": True})
+    return jsonify(cs.read_yaml(cs.CHECKLIST))
+
+
+@app.route("/api/config/suppliers", methods=["GET", "POST"])
+@login_required
+def api_suppliers():
+    if request.method == "POST":
+        cs.write_yaml(cs.SUPPLIERS, request.json,
+                      header="# Supplier profiles (regex match + rate basis) — managed by the panel.")
+        return jsonify({"ok": True})
+    return jsonify(cs.read_yaml(cs.SUPPLIERS))
+
+
+@app.route("/api/config/settings", methods=["GET", "POST"])
+@login_required
+def api_settings():
+    if request.method == "POST":
+        cs.save_settings(request.json)
+        return jsonify({"ok": True})
+    return jsonify(cs.get_settings())
+
+
+@app.route("/api/register", methods=["GET", "POST"])
+@login_required
+def api_register():
+    path = cs.register_path()
+    if request.method == "POST":
+        cs.write_json(path, request.json)
+        return jsonify({"ok": True})
+    try:
+        return jsonify(cs.read_json(path))
+    except FileNotFoundError:
+        return jsonify([])
+
+
+@app.route("/api/status")
+@login_required
+def api_status():
+    s = cs.get_settings()
+    reg = []
+    try:
+        reg = cs.read_json(cs.register_path())
+    except Exception:
+        pass
+    last = None
+    if os.path.exists(RUN_LOG):
+        import json
+        with open(RUN_LOG, "r", encoding="utf-8") as f:
+            lines = [l for l in f if l.strip()]
+        if lines:
+            last = json.loads(lines[-1]).get("run_id")
+    return jsonify({"settings": s, "register_count": len(reg), "last_run_id": last,
+                    "must_change_password": cs.ensure_admin().get("must_change", False)})
+
+
+@app.route("/api/account/password", methods=["POST"])
+@login_required
+def api_password():
+    body = request.json or {}
+    new = body.get("new_password", "")
+    if len(new) < 4:
+        return jsonify({"error": "password too short"}), 400
+    cs.set_password(new)
+    return jsonify({"ok": True})
+
+
+def main(argv=None):
+    cs.ensure_admin()
+    p = argparse.ArgumentParser(prog="piauto.web")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8750)
+    p.add_argument("--debug", action="store_true")
+    args = p.parse_args(argv)
+    print(f"\n  P.I Pass Automation — superadmin panel")
+    print(f"  Open http://{args.host}:{args.port}   (default login: admin / admin)\n")
+    # threaded=True so a live SSE stream (the live dashboard/logs) doesn't block other requests.
+    app.run(host=args.host, port=args.port, debug=args.debug, threaded=True)
+
+
+if __name__ == "__main__":
+    main()

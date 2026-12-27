@@ -1,0 +1,23 @@
+# Core
+pdfplumber>=0.11
+openpyxl>=3.1
+xlrd>=2.0             # legacy .xls attachments
+python-docx>=1.1      # .docx attachments
+pypdfium2>=5.0        # renders scanned PDF pages for OCR
+pywin32>=306 ; sys_platform == "win32"   # legacy .doc / .rtf through Word
+PyYAML>=6.0
+
+# Web server + superadmin panel
+Flask>=3.0
+
+# OCR for scanned / image attachments (optional but recommended on the ERP host)
+#   also needs the Tesseract binary installed: https://github.com/UB-Mannheim/tesseract/wiki
+pytesseract>=0.3.10
+Pillow>=10.0
+
+# Desktop automation of the Java ERP client (install on the ERP host only)
+#   pywinauto drives Win32/UIA + keyboard; pyautogui types literal text into the Forms canvas
+pywinauto>=0.6.8 ; sys_platform == "win32"
+pyautogui>=0.9.54
+# Secure, unattended login — stores the ERP bot password in Windows Credential Manager
+keyring>=24.0

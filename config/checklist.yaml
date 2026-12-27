@@ -1,0 +1,86 @@
+# Verification checklist and tolerances — Ananta P.I Pass Automation (spec v1.0 §3, §4)
+# Edit here to change which fields are checked or the tolerances; no code change needed.
+
+tolerance:
+  amount_usd: 0.09        # difference of 0.01-0.09 USD is treated as a match
+  quantity_units: 2       # difference of 1-2 units is treated as a match
+  rate_rel: 0.02          # relative tolerance for unit-rate (rates are derived/rounded); 2%
+  date_days: 0            # PI dates must be identical
+  # Math-validation rounding tolerance: when a total differs only because one side rounded
+  # (e.g. to whole dollars), the math layer treats it as a match and may rescue the field.
+  # Reconcile when |difference| <= max(amount_usd, rounding_abs, rounding_rel * larger value).
+  rounding_abs: 1.0       # absolute rounding slack in USD (covers whole-unit rounding of a total)
+  rounding_rel: 0.001     # relative rounding slack (0.1% of the larger amount) for big sums
+
+uom:
+  # Spec lists PCS, DZ, MTR, KG (Fabric also YDS). CON (cone) added for sewing thread,
+  # which the ERP and suppliers quote in cones. Extend here as needed.
+  # YDS allowed for accessories too (webbing, tape, interlining sold by the yard) - 23 Dec 2026.
+  # TH (thousand pieces) allowed for accessories - 24 Dec 2026.
+  accessories: [PCS, DZ, MTR, KG, CON, GRS, YDS, TH, SET, PR]
+  fabric: [PCS, DZ, MTR, KG, YDS, CON, GRS, SET]
+
+# Mandatory pass criteria, verified in this order (revised PI pass criteria, Dec-2026):
+#   1 PI Number  2 Supplier Name  3 PI Date  4 Item Description  5 Total PI Amount
+# A PI is PASSED only when ALL of these match. Anything mismatched, missing or unreadable in any
+# of them = SEND BACK. The other fields below are verified and reported as well; switching one of
+# these five off makes it report as NOT VERIFIED and still blocks the pass (never a silent pass).
+mandatory_criteria:
+  - pi_number
+  - supplier_name
+  - pi_date
+  - item_name          # Item Description (ERP item text vs the supplier PI)
+  - total_amount       # Total PI Amount
+
+# Name fragments of our own group — these are the BUYER on a supplier PI, never the supplier.
+own_company_names:
+  - ANANTA
+
+# Fields per PI type. check=false means informational only (reported, never fails the PI).
+fields:
+  pi_number:      {label: "PI Number",        accessories: true,  fabric: true,  check: true}
+  pi_date:        {label: "PI Date",          accessories: true,  fabric: true,  check: true}
+  supplier_name:  {label: "Supplier Name",    accessories: true,  fabric: true,  check: true}
+  item_name:      {label: "Item Description", accessories: true,  fabric: true,  check: true}
+  consumption:    {label: "Consumption",      accessories: false, fabric: true,  check: false}
+  construction:   {label: "Construction",     accessories: false, fabric: true,  check: false}
+  fabric_width:   {label: "Fabric Width",     accessories: false, fabric: true,  check: false}
+  gsm:            {label: "GSM",              accessories: false, fabric: true,  check: false}
+  # Only the five fields above decide (27 Dec 2026). Everything with check: false is ignored: it can neither
+  # fail a PI nor appear in a remark; the report mentions it for information where the documents differ.
+  uom:            {label: "UOM",              accessories: true,  fabric: true,  check: false}
+  item_quantity:  {label: "Total Quantity",   accessories: true,  fabric: true,  check: false}
+  item_rate:      {label: "Item Rate",        accessories: true,  fabric: true,  check: false}
+  discount_charge: {label: "Discount / Charge", accessories: true, fabric: true, check: false}
+  total_amount:   {label: "Total PI Amount",  accessories: true,  fabric: true,  check: true}
+  currency:       {label: "Currency",         accessories: true,  fabric: true,  check: false}
+  hs_code:        {label: "HS Code",           accessories: true,  fabric: true,  check: false}
+
+# Currency assumed when a document states none (these PIs transact in USD).
+default_currency: USD
+
+# Fuzzy-match acceptance thresholds (0..1) for text fields.
+# item_description: how much of an ERP item description must be supported by the supplier PI.
+# The two sides word items differently ("RIVET RI-002/COL 32" vs "JI-RI-002, Rivet Button"), so a
+# description also counts as matched when the supplier PI carries the same item CODE.
+fuzzy:
+  supplier_name: 0.80
+  item_name: 0.55
+  item_description: 0.55
+
+descriptions:
+  # The ERP's item text is often a category ("THREAD 40/2 @4000MTR / OVERLOCK") while the supplier
+  # names the product ("Coats EcoVerde Astra 110T27 4000M"). When the wording cannot be matched but
+  # the paired line agrees on quantity AND unit rate AND amount (and UOM), except that a unit or a unit
+  # rate that is ignored above (check: false) is not asked for, the item is accepted as
+  # identified by its numbers, and the report says so on the Item Description row.
+  # Set to false to require matching wording or item code on every line.
+  accept_numeric_identity: true
+
+# Scanned attachments. A difference is held against the supplier only when it is proven: the same other
+# value in at least min_readings OCR readings, at least min_confidence percent sure, and no reading that
+# agrees with the ERP. A match needs agreeing_readings readings. Everything else is Manual Review.
+scan:
+  min_confidence: 80
+  min_readings: 3
+  agreeing_readings: 2

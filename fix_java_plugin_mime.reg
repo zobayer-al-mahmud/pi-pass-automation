@@ -1,0 +1,19 @@
+REGEDIT4
+
+; ---------------------------------------------------------------------------
+; Fix: Pridesys ERP Forms applet shows "Missing Plug-in" in Safari.
+;
+; The ERP page (webutiljpi.htm) asks the browser for the Java plug-in MIME type
+;   application/x-java-applet;jpi-version=1.6.0_12
+; but the installed Java 1.6.0_30 plug-in only registers jpi-version=160_30.
+; Safari matches NPAPI MIME strings exactly, so it finds no plug-in -> "Missing Plug-in".
+;
+; This adds the requested MIME string so Safari loads the installed Java plug-in
+; (npjp2.dll, which runs the installed 1.6.0_30 JRE). It changes nothing else.
+;
+; Apply as Administrator (double-click -> Yes to UAC -> Yes), then FULLY QUIT and
+; reopen Safari. To undo, delete the same key (see fix_java_plugin_mime_undo.reg).
+; ---------------------------------------------------------------------------
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Wow6432Node\MozillaPlugins\@java.com/JavaPlugin\MimeTypes\application/x-java-applet;jpi-version=1.6.0_12]
+"Description"="Java Applet"

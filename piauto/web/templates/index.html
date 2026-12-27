@@ -1,0 +1,1170 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Superadmin · P.I Pass Automation</title>
+<style>
+  :root { color-scheme: light dark; --bg:#0b1220; --panel:#111827; --panel2:#0f172a;
+    --border:#1f2937; --text:#e2e8f0; --muted:#94a3b8; --blue:#3b82f6; --green:#22c55e;
+    --amber:#f59e0b; --red:#ef4444; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,Segoe UI,Roboto,system-ui,sans-serif;
+    background:var(--bg); color:var(--text); display:flex; min-height:100vh; }
+  aside { width:220px; background:var(--panel); border-right:1px solid var(--border);
+    padding:18px 12px; position:sticky; top:0; height:100vh; display:flex; flex-direction:column; }
+  .brand { font-weight:700; font-size:15px; padding:6px 10px 16px; }
+  .brand small { display:block; color:var(--muted); font-weight:400; font-size:11px; margin-top:2px; }
+  nav a { display:block; padding:9px 12px; border-radius:9px; color:var(--muted);
+    text-decoration:none; font-size:14px; margin-bottom:2px; cursor:pointer; }
+  nav a:hover { background:var(--panel2); color:var(--text); }
+  nav a.active { background:var(--blue); color:#fff; }
+  .spacer { flex:1; }
+  .logout { color:var(--muted); font-size:13px; text-decoration:none; padding:9px 12px; }
+  main { flex:1; padding:24px 28px; max-width:1100px; }
+  h2 { font-size:18px; margin:0 0 4px; } .lead { color:var(--muted); font-size:13px; margin-bottom:20px; }
+  .section { display:none; } .section.active { display:block; }
+  .cards { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:18px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px;
+    padding:14px 18px; min-width:130px; }
+  .card .n { font-size:26px; font-weight:700; } .card .l { font-size:12px; color:var(--muted); }
+  .panel { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:18px; margin-bottom:16px; }
+  button { padding:9px 16px; border:0; border-radius:9px; background:var(--blue); color:#fff;
+    font-weight:600; font-size:13px; cursor:pointer; } button:hover { filter:brightness(1.1); }
+  button.ghost { background:var(--panel2); color:var(--text); border:1px solid var(--border); }
+  button.danger { background:var(--red); }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+  label { font-size:12px; color:var(--muted); display:block; margin:10px 0 5px; }
+  input, select, textarea { width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--border);
+    background:var(--panel2); color:var(--text); font-size:13px; font-family:inherit; }
+  textarea { font-family:ui-monospace,Consolas,monospace; min-height:320px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th { text-align:left; color:var(--muted); font-weight:600; padding:8px; border-bottom:1px solid var(--border); font-size:12px; }
+  td { padding:7px 8px; border-bottom:1px solid var(--panel2); vertical-align:middle; }
+  .row { display:flex; gap:14px; flex-wrap:wrap; } .row > div { flex:1; min-width:180px; }
+  .chip { padding:2px 10px; border-radius:999px; font-size:11px; font-weight:700; }
+  .PASS { background:#14532d; color:#bbf7d0; } .SEND_BACK { background:#78350f; color:#fde68a; }
+  .ERROR { background:#7f1d1d; color:#fecaca; }
+  .toast { position:fixed; bottom:20px; right:20px; background:var(--panel); border:1px solid var(--border);
+    padding:12px 16px; border-radius:10px; font-size:13px; box-shadow:0 10px 30px rgba(0,0,0,.4);
+    opacity:0; transform:translateY(10px); transition:.2s; }
+  .toast.show { opacity:1; transform:none; }
+  .switch { display:inline-flex; align-items:center; gap:8px; }
+  .mono { font-family:ui-monospace,Consolas,monospace; }
+  .mini { color:var(--muted); font-size:12px; }
+  .banner { background:#78350f; color:#fde68a; padding:10px 14px; border-radius:10px; margin-bottom:16px; font-size:13px; }
+  iframe { width:100%; height:72vh; border:1px solid var(--border); border-radius:12px; background:#fff; }
+  .toolbar { display:flex; gap:10px; align-items:center; margin-bottom:14px; flex-wrap:wrap; }
+  main { max-width:1180px; }
+  input[type=checkbox]{ width:auto; }
+  .tbl-wrap { max-height:52vh; overflow:auto; border:1px solid var(--border); border-radius:10px; }
+  .tbl-wrap table { font-size:12.5px; } .tbl-wrap th { position:sticky; top:0; background:var(--panel); cursor:pointer; user-select:none; }
+  .tbl-wrap th:hover { color:var(--text); }
+  tr.sel { background:rgba(59,130,246,.12); }
+  .pager { display:flex; gap:8px; align-items:center; margin-top:10px; font-size:12px; color:var(--muted); flex-wrap:wrap; }
+  .pill { padding:2px 9px; border-radius:999px; font-size:11px; font-weight:700; }
+  .st-pending{ background:#1f2937; color:#94a3b8; } .st-processing{ background:#1e3a8a; color:#bfdbfe; animation:pulse 1s infinite; }
+  .st-matched{ background:#14532d; color:#bbf7d0; } .st-mismatched{ background:#78350f; color:#fde68a; } .st-failed{ background:#7f1d1d; color:#fecaca; }
+  .console { height:56vh; overflow:auto; background:#060b16; border:1px solid var(--border); border-radius:10px; padding:10px 12px; font-family:ui-monospace,Consolas,monospace; font-size:12px; }
+  .lg { padding:3px 6px; border-radius:6px; display:block; border-left:3px solid transparent; margin-bottom:2px; white-space:pre-wrap; cursor:pointer; }
+  .lg:hover { background:rgba(148,163,184,.06); }
+  .lg .tms { color:#64748b; } .lg .stg { color:#7dd3fc; } .lg .pin { color:#c4b5fd; }
+  .lg.INFO { border-color:#334155; } .lg.SUCCESS { border-color:var(--green); } .lg.SUCCESS .msg{ color:#86efac; }
+  .lg.WARNING { border-color:var(--amber); } .lg.WARNING .msg{ color:#fcd34d; }
+  .lg.ERROR { border-color:var(--red); } .lg.ERROR .msg{ color:#fca5a5; }
+  .lg .det { display:none; color:#64748b; margin:4px 0 2px 14px; } .lg.open .det{ display:block; }
+  /* live loading screen (shown while a run is in progress) */
+  .loader { display:none; align-items:center; gap:14px; background:linear-gradient(90deg,rgba(59,130,246,.14),rgba(59,130,246,.02));
+    border:1px solid var(--blue); border-radius:12px; padding:14px 18px; margin-bottom:14px; }
+  .loader.on { display:flex; }
+  .spinner { width:26px; height:26px; border-radius:50%; border:3px solid rgba(148,163,184,.25); border-top-color:var(--blue);
+    animation:spin .8s linear infinite; flex:none; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .loader .ltext { flex:1; min-width:0; }
+  .loader .ltitle { font-weight:700; font-size:14px; }
+  .loader .lsub { color:var(--muted); font-size:12px; margin-top:2px; }
+  .bar { height:8px; border-radius:999px; background:var(--panel2); overflow:hidden; margin-top:8px; }
+  .bar > i { display:block; height:100%; background:linear-gradient(90deg,var(--blue),#60a5fa); width:0%; transition:width .4s ease; }
+  .bar.indet { position:relative; }
+  .bar.indet > i { width:35%; position:absolute; left:0; animation:indet 1.1s ease-in-out infinite; }
+  @keyframes indet { 0%{left:-35%} 100%{left:100%} }
+  .lpct { font-variant-numeric:tabular-nums; font-weight:700; color:var(--blue); font-size:18px; flex:none; }
+  .histrow td { font-size:12px; }
+  /* overview + live processing */
+  main { max-width:1480px; min-width:0; }
+  a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline:2px solid #93c5fd; outline-offset:2px; }
+  .head { display:flex; justify-content:space-between; align-items:flex-end; gap:16px; flex-wrap:wrap; margin-bottom:20px; }
+  .head h2 { font-size:22px; letter-spacing:-.01em; } .head .lead { margin:0; }
+  .ptitle { display:flex; justify-content:space-between; align-items:baseline; gap:12px; margin-bottom:14px; flex-wrap:wrap; }
+  .ptitle b { font-size:15px; } button:disabled { opacity:.45; cursor:not-allowed; }
+  .kpis { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:14px; margin-bottom:18px; }
+  .kpi { text-align:left; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:16px 18px;
+    color:var(--text); font-weight:400; display:flex; flex-direction:column; justify-content:flex-start; min-width:0; }
+  .kpi:hover { border-color:var(--blue); filter:none; }
+  .kpi .l { font-size:12.5px; color:var(--muted); display:flex; align-items:center; gap:7px; }
+  .kpi .n { font-size:28px; font-weight:650; line-height:1.25; margin-top:6px; letter-spacing:-.02em; overflow-wrap:anywhere; }
+  .kpi .s { font-size:12px; color:var(--muted); margin-top:4px; }
+  .dot { width:8px; height:8px; border-radius:50%; flex:none; background:var(--muted); }
+  .dot.g { background:var(--green); } .dot.a { background:var(--amber); } .dot.r { background:var(--red); } .dot.b { background:var(--blue); }
+  .grid2 { display:grid; grid-template-columns:minmax(0,1.75fr) minmax(0,1fr); gap:16px; align-items:start; }
+  .link { background:none; border:0; padding:0; color:#93c5fd; font-size:12.5px; font-weight:600; cursor:pointer; text-decoration:none; }
+  .link:hover { text-decoration:underline; filter:none; }
+  .num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; } th.num { text-align:right; }
+  .scroll { overflow-x:auto; }
+  .tag { display:inline-flex; align-items:center; gap:5px; padding:2px 9px; border-radius:999px; font-size:11.5px; font-weight:600; white-space:nowrap; }
+  .tag.passed,.tag.done { background:#14532d; color:#bbf7d0; } .tag.sent_back,.tag.mismatch { background:#78350f; color:#fde68a; }
+  .tag.not_completed,.tag.failed { background:#7f1d1d; color:#fecaca; } .tag.active { background:#1e3a8a; color:#bfdbfe; }
+  .tag.waiting,.tag.skipped { background:#1f2937; color:#a9b6c8; } .tag.review,.tag.manual_review { background:#4c1d95; color:#ddd6fe; } .dot.v { background:#a78bfa; }
+  .hb { display:grid; grid-template-columns:120px minmax(0,1fr) 34px; gap:10px; align-items:center; padding:6px 0; font-size:13px; }
+  .hb .trk { height:10px; } .hb .fil { height:10px; background:var(--blue); border-radius:0 4px 4px 0; min-width:2px; }
+  .hb .fil.zero { background:var(--border); } .hb .v { text-align:right; font-variant-numeric:tabular-nums; }
+  .empty { padding:26px 12px; text-align:center; color:var(--muted); font-size:13px; } .empty b { display:block; color:var(--text); margin-bottom:4px; font-size:14px; }
+  .act { padding:11px 0; border-bottom:1px solid var(--border); font-size:13px; } .act:last-child { border-bottom:0; padding-bottom:0; } .act:first-child { padding-top:0; }
+  .act .top { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; } .act .err { color:#fca5a5; font-size:12px; margin-top:4px; }
+  .quick { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }
+  .quick button { text-align:left; background:var(--panel2); border:1px solid var(--border); padding:14px 16px; color:var(--text); }
+  .quick button:hover { border-color:var(--blue); filter:none; } .quick span { display:block; color:var(--muted); font-weight:400; font-size:12px; margin-top:3px; }
+  .chips { display:flex; gap:8px; flex-wrap:wrap; } .chips button { padding:6px 12px; font-size:12.5px; }
+  .chips button[aria-pressed=true] { background:var(--blue); color:#fff; border-color:var(--blue); }
+  .sgroups { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px 24px; } .stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+  .stat { background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:10px 13px; }
+  .stat .n { font-size:21px; font-weight:650; font-variant-numeric:tabular-nums; } .stat .l { font-size:11.5px; color:var(--muted); display:flex; gap:6px; align-items:center; }
+  .sgroup { font-size:12.5px; margin:0 0 8px; font-weight:600; }
+  tr.pirow { cursor:pointer; } tr.pirow:hover td { background:rgba(148,163,184,.05); } tr.pirow.cur td { background:rgba(59,130,246,.10); }
+  .caret { background:none; border:0; color:var(--text); padding:2px 0; font:inherit; font-family:ui-monospace,Consolas,monospace; white-space:nowrap; }
+  .mbar { height:5px; border-radius:99px; background:var(--border); overflow:hidden; margin-top:5px; max-width:150px; } .mbar i { display:block; height:100%; background:var(--blue); }
+  .tl { list-style:none; margin:4px 0 0; padding:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(6,auto); grid-auto-flow:column; gap:0 28px; }
+  .tl li { display:grid; grid-template-columns:22px minmax(0,1fr) auto; gap:9px; padding:7px 0; border-bottom:1px solid var(--border); font-size:12.5px; }
+  .tl .ic { width:20px; height:20px; border-radius:50%; display:grid; place-items:center; font-size:11px; font-weight:700; background:#334155; color:#e2e8f0; }
+  .tl .done .ic { background:#166534; color:#dcfce7; } .tl .failed .ic { background:#b91c1c; color:#fff; } .tl .mismatch .ic { background:#b45309; color:#fff; } .tl .review .ic { background:#7c3aed; color:#fff; } .tl .review .m { color:#ddd6fe; }
+  .tl .active .ic { background:#2563eb; color:#fff; animation:pulse 1s infinite; } .tl .waiting, .tl .skipped { color:var(--muted); }
+  .tl .m { color:var(--muted); font-size:12px; overflow-wrap:anywhere; } .tl .failed .m { color:#fca5a5; } .tl .mismatch .m { color:#fcd34d; }
+  .tl .t { color:var(--muted); font-size:11.5px; text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .xbox { padding:6px 8px 14px; }
+  @media (max-width:1180px) { .kpis { grid-template-columns:repeat(3,minmax(0,1fr)); } .grid2 { grid-template-columns:minmax(0,1fr); } }
+  @media (max-width:820px) { body { display:block; } aside { width:auto; height:auto; position:static; padding:10px; } .brand { padding:4px 10px 8px; }
+    nav { display:flex; overflow-x:auto; } nav a { white-space:nowrap; } aside .spacer { display:none; } main { padding:18px 14px; }
+    .kpis { grid-template-columns:repeat(2,minmax(0,1fr)); } .kpi { padding:14px; } .kpi .n { font-size:21px; } .quick, .sgroups { grid-template-columns:minmax(0,1fr); } .stats { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .tl { grid-template-columns:minmax(0,1fr); grid-template-rows:none; grid-auto-flow:row; } }
+  @media (max-width:1180px) { .sgroups { grid-template-columns:minmax(0,1fr); gap:14px; } #livePis td, #livePis .tag { font-size:11.5px; } #livePis .tag { padding:2px 7px; } }
+  @media (prefers-reduced-motion:reduce) { * { animation:none !important; transition:none !important; } }
+  .sw { display:inline-flex; align-items:center; gap:10px; background:none; border:0; padding:4px 0; color:var(--text); font-size:14px; }
+  .sw i { width:44px; height:24px; border-radius:99px; background:#475569; position:relative; transition:background .15s; flex:none; }
+  .sw i::after { content:""; position:absolute; width:18px; height:18px; border-radius:50%; background:#fff; top:3px; left:3px; transition:left .15s; }
+  .sw[aria-checked=true] i { background:#15803d; } .sw[aria-checked=true] i::after { left:23px; } .sw:hover { filter:none; }
+  dialog { background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:14px; padding:22px; width:min(980px,94vw); max-height:88vh; overflow:auto; }
+  dialog::backdrop { background:rgba(2,6,23,.7); } dialog h3 { margin:0 0 6px; font-size:18px; } dialog .foot { display:flex; gap:10px; justify-content:flex-end; margin-top:16px; flex-wrap:wrap; }
+  .act-remark { overflow-wrap:anywhere; max-width:440px; }
+  .actbar { margin:14px 0 0; padding-top:14px; border-top:1px solid var(--border); } .actbar label { margin:0; font-size:13px; color:var(--text); }
+  #actDlg select { width:auto; min-width:0; max-width:205px; padding:6px 8px; font-size:13px; } #actDlg textarea { display:block; width:100%; min-width:230px; min-height:52px; max-height:120px; padding:6px 9px; font:inherit; font-size:12.5px; line-height:1.4; resize:vertical; field-sizing:content; }
+  .actpick { display:inline-flex; align-items:center; gap:7px; font-size:12.5px; cursor:pointer; margin:0; color:var(--text); white-space:nowrap; }
+  .actwhy { white-space:normal; max-width:210px; } #actSum { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:14px; }
+  details.adv { margin-top:16px; } details.adv summary { cursor:pointer; color:var(--muted); font-size:13px; padding:8px 0; }
+</style></head>
+<body>
+<aside>
+  <div class="brand">P.I Pass Automation<small>Superadmin panel</small></div>
+  <nav id="nav">
+    <a data-s="dashboard" class="active">Overview</a>
+    <a data-s="pis">PI Register &amp; Live</a>
+    <a data-s="logs">Live Logs</a>
+    <a data-s="report">Reports</a>
+    <a data-s="checklist">Checklist &amp; tolerances</a>
+    <a data-s="suppliers">Supplier profiles</a>
+    <a data-s="settings">Settings</a>
+    <a data-s="account">Account</a>
+  </nav>
+  <div class="spacer"></div>
+  <a class="logout" href="/logout">Sign out ({{ user }})</a>
+</aside>
+<main>
+  <div id="pwbanner"></div>
+
+  <!-- OVERVIEW -->
+  <section class="section active" id="dashboard">
+    <div class="head"><div><h2>PI validation overview</h2>
+      <div class="lead">Each PI counts once, with its latest result.</div></div>
+      <div class="mini" id="ovUpdated" role="status"></div></div>
+    <div class="kpis" id="ovKpis"></div>
+    <div class="grid2">
+      <div>
+        <div class="panel"><div class="ptitle"><b>Recent PI validation</b>
+          <button class="link" onclick="showRecords('all')">View all records</button></div>
+          <div class="scroll" id="ovRecent"></div></div>
+        <div class="panel"><div class="ptitle"><b>Recent activity</b><span class="mini">Latest processing batches</span></div>
+          <div id="ovActivity"></div></div>
+      </div>
+      <div>
+        <div class="panel"><div class="ptitle"><b>Mismatch analytics</b><span class="mini" id="ovMisNote"></span></div>
+          <div id="ovMis"></div></div>
+      </div>
+    </div>
+    <div class="panel"><div class="ptitle"><b>Quick actions</b></div>
+      <div class="quick">
+        <button onclick="gotoSection('pis')">PI Register &amp; Live<span>Select PIs and follow processing</span></button>
+        <button onclick="showRecords('all')">Reports<span>Results and report for every PI</span></button>
+        <button onclick="gotoSection('logs')">Live Logs<span>Every step of the current or a past run</span></button>
+      </div></div>
+  </section>
+
+  <!-- REPORT -->
+  <section class="section" id="report">
+    <div class="head"><div><h2>Reports</h2><div class="lead">Latest result for every PI, with its own verification report.</div></div></div>
+    <div class="panel">
+      <div class="toolbar"><div class="chips" id="recChips"></div>
+        <span class="spacer" style="flex:1"></span>
+        <button class="retrySel" style="display:none" onclick="retrySelected('rec')"></button>
+        <input id="recSearch" aria-label="Search PI records" placeholder="Search PI number or supplier" style="max-width:260px" oninput="renderRecords()"></div>
+      <div class="tbl-wrap"><table><thead><tr><th style="width:28px"><input type="checkbox" class="retryAll" data-t="rec" aria-label="Select every failed PI shown" onclick="selAllRetry('rec',this.checked)"></th><th>PI Number</th><th>Supplier</th><th>PI date</th><th class="num">Amount</th>
+        <th>Status</th><th>Issues</th><th>Checked</th><th></th></tr></thead><tbody id="recRows"></tbody></table></div>
+    </div>
+    <div class="ptitle" style="margin-top:22px"><b>Run report</b> <span class="mini" id="reportInfo" role="status"></span></div>
+    <div class="toolbar">
+      <button class="ghost" onclick="loadReport()">↻ Refresh</button>
+      <button onclick="exportReportPdf()">⤓ Export PDF</button>
+      <button class="ghost" onclick="window.open('/api/report','_blank')">↗ Open in new tab</button>
+      <span class="mini">To export, choose “Save as PDF” as the printer.</span>
+    </div>
+    <iframe id="reportFrame" title="Run report"></iframe>
+    <div class="ptitle" style="margin-top:22px"><b>Execution history</b> <span class="mini">Permanent record of every run.</span><span style="flex:1"></span><button class="ghost" onclick="loadHistory()">↻ Refresh</button></div>
+    <div class="panel"><div class="tbl-wrap" style="max-height:40vh">
+      <table><thead><tr><th>Execution</th><th>Mode</th><th>State</th><th>Started</th>
+        <th>Matched</th><th>Mismatch</th><th>Review</th><th>Failed</th><th></th></tr></thead>
+      <tbody id="histRows"></tbody></table></div></div>
+  </section>
+
+  <!-- CHECKLIST -->
+  <section class="section" id="checklist">
+    <h2>Checklist &amp; tolerances</h2><div class="lead">Which fields are checked per PI type, and the match tolerances (spec §3–§4).</div>
+    <div class="panel"><b>Tolerances</b>
+      <div class="row">
+        <div><label>Amount tolerance (USD)</label><input id="t_amount" type="number" step="0.01"></div>
+        <div><label>Quantity tolerance (units)</label><input id="t_qty" type="number" step="1"></div>
+        <div><label>Rate relative tol.</label><input id="t_rate" type="number" step="0.01"></div>
+        <div><label>Date tolerance (days)</label><input id="t_date" type="number" step="1"></div>
+      </div>
+    </div>
+    <div class="panel"><b>Valid UOMs</b> <span class="mini">(used only while the UOM field is checked)</span>
+      <div class="row">
+        <div><label>Accessories (comma-separated)</label><input id="uom_acc"></div>
+        <div><label>Fabric (comma-separated)</label><input id="uom_fab"></div>
+      </div>
+    </div>
+    <div class="panel"><b>Fuzzy thresholds (0–1)</b>
+      <div class="row">
+        <div><label>Supplier name</label><input id="fz_sup" type="number" step="0.05"></div>
+        <div><label>Item name</label><input id="fz_item" type="number" step="0.05"></div>
+        <div><label>Item description</label><input id="fz_desc" type="number" step="0.05"></div>
+      </div>
+    </div>
+    <div class="panel"><b>Scanned attachments</b>
+      <div class="lead">A difference in a scan is held against the supplier only when it is proven. Everything uncertain becomes Manual Review.</div>
+      <div class="row">
+        <div><label>Confidence needed to prove a difference (%)</label><input id="sc_conf" type="number" min="50" max="100" step="1"></div>
+        <div><label>Readings that must show the same difference</label><input id="sc_diff" type="number" min="3" max="6" step="1"></div>
+        <div><label>Readings that must agree for a match</label><input id="sc_agree" type="number" min="2" max="6" step="1"></div>
+      </div>
+    </div>
+    <div class="panel"><b>Mandatory pass criteria</b>
+      <div class="lead">A PI is PASSED when all of these match; nothing else is checked. A difference in them is a SEND BACK only when the document proves it. Anything missing or uncertain is a Manual Review — switching one off below reports it as <i>not verified</i>
+        and still blocks the pass.</div>
+      <div id="mandList" class="mono"></div>
+      <div class="row">
+        <div><label>Our own company names (never the supplier)</label><input id="own_names"></div>
+        <div><label><input type="checkbox" id="desc_numeric" style="width:auto"> Accept an item whose
+          wording differs when quantity and amount match (and rate, if it is checked)</label></div>
+      </div>
+    </div>
+    <div class="panel"><b>Fields</b>
+      <div class="lead">A field without a tick under Check is ignored: the report shows both values, but it never causes a send back or a remark.</div>
+      <table><thead><tr><th>Field</th><th>Must match</th><th>Label</th><th>Accessories</th><th>Fabric</th><th>Check</th></tr></thead>
+      <tbody id="fieldRows"></tbody></table>
+    </div>
+    <button onclick="saveChecklist()">Save checklist</button>
+  </section>
+
+  <!-- SUPPLIERS -->
+  <section class="section" id="suppliers">
+    <h2>Supplier profiles</h2><div class="lead">Detection pattern + rate basis (units the supplier quotes the rate per). Rates are normalized to per-unit.</div>
+    <div class="panel">
+      <table><thead><tr><th>Match (regex)</th><th>Canonical name</th><th>Rate basis</th><th></th></tr></thead>
+      <tbody id="supRows"></tbody></table>
+      <div style="margin-top:12px"><button class="ghost" onclick="addSupplier()">+ Add supplier</button></div>
+    </div>
+    <button onclick="saveSuppliers()">Save suppliers</button>
+  </section>
+
+  <!-- PI REGISTER + LIVE DASHBOARD (unified) -->
+  <section class="section" id="pis">
+    <h2>PI Register &amp; Live Dashboard</h2><div class="lead">Import a PI Register Excel export (or fetch live from the ERP), pick the ones to verify, and process just those — the selection table stays visible while live stats stream below. Both login modes feed the same engine. Checking never changes anything in the ERP; PIs are passed or sent back right after their check while Automated PI actions is ON; while it is OFF, only when you confirm the list.</div>
+    <div class="panel">
+      <div class="toolbar">
+        <button onclick="document.getElementById('piFile').click()">⇪ Import Excel</button>
+        <input type="file" id="piFile" accept=".xlsx,.xlsm" style="display:none" onchange="importExcel(this)">
+        <button class="ghost" onclick="fetchPis()">↻ Fetch PIs from ERP</button>
+        <button class="ghost" onclick="selectAllPis(true)">Select all</button>
+        <button class="ghost" onclick="selectAllPis(false)">Deselect all</button>
+        <input id="piSearch" placeholder="Search PI #, supplier…" style="max-width:240px" oninput="PIS.page=1;renderPis()">
+        <span class="spacer" style="flex:1"></span>
+        <button id="procBtn" onclick="processSelected()">▶ Process selected</button>
+        <span class="mini" id="piMsg"></span>
+        <span class="mini" id="procNote" role="status" style="color:#fcd34d"></span>
+      </div>
+      <div class="row" style="margin-bottom:4px">
+        <div style="max-width:420px">
+          <label>Login mode</label>
+          <select id="loginMode">
+            <option value="auto">Auto Login — automation signs in &amp; opens the register</option>
+            <option value="manual" selected>Manual Login — I'll sign in; start from the ready state</option>
+          </select>
+        </div>
+        <div style="flex:2"><label>&nbsp;</label><div class="mini" id="loginModeHint"></div></div>
+      </div>
+      <div class="mini" style="margin-bottom:8px"><span id="piCounts"></span> <span id="piOnly"></span></div>
+      <div class="tbl-wrap">
+        <table id="piTable"><thead><tr>
+          <th style="width:28px"><input type="checkbox" id="piAll" onclick="selectAllPis(this.checked)"></th>
+          <th data-c="pi_number">PI Number</th><th data-c="pi_date">Date</th>
+          <th data-c="supplier">Supplier</th><th data-c="amount">Amount</th>
+          <th data-c="submitted_by">Submitted By</th><th data-c="doc_available">Document</th>
+        </tr></thead><tbody id="piRows"></tbody></table>
+      </div>
+      <div class="pager" id="piPager"></div>
+    </div>
+
+    <!-- Live processing dashboard (merged onto this page) -->
+    <div class="panel">
+      <div class="toolbar">
+        <b>Live processing</b>
+        <span class="mini" id="liveHead" style="margin-left:6px">No run yet.</span>
+        <span class="spacer" style="flex:1"></span>
+        <button class="ghost" id="pauseBtn" onclick="jobControl('pause')">⏸ Pause</button>
+        <button class="ghost" id="resumeBtn" onclick="jobControl('resume')">▶ Resume</button>
+        <button class="danger" id="stopBtn" onclick="jobControl('stop')">⏹ Stop</button>
+      </div>
+      <div class="loader" id="liveLoader">
+        <div class="spinner"></div>
+        <div class="ltext">
+          <div class="ltitle" id="loaderTitle">Processing…</div>
+          <div class="lsub" id="loaderSub"></div>
+          <div class="bar" id="loaderBar"><i id="loaderBarFill"></i></div>
+        </div>
+        <div class="lpct" id="loaderPct"></div>
+      </div>
+      <div id="liveCards"></div>
+    </div>
+    <div class="panel" id="actPanel">
+      <div class="toolbar" style="margin-bottom:6px">
+        <button class="sw" id="actSwitch" role="switch" aria-checked="false" onclick="switchActions()"><i aria-hidden="true"></i><b>Automated PI actions: <span id="actState">OFF</span></b></button>
+      </div>
+      <div class="mini" id="actNote" role="status"></div>
+      <div class="toolbar actbar" id="actBar" style="display:none">
+        <label class="switch"><input type="checkbox" id="actAllRows" onclick="selAllActions(this.checked)"> <span id="actAllLabel"></span></label>
+        <span class="mini" id="actCount" role="status"></span>
+        <span class="spacer" style="flex:1"></span>
+        <button id="actExec" onclick="openActions()">Execute PI Actions</button>
+      </div>
+      <div id="actBatch"></div>
+    </div>
+    <div class="panel">
+      <div class="ptitle"><b>Per-PI status</b><span class="mini">Open a PI to see its stages and the exact error or mismatch. A failed PI is checked once more by itself at the end of the run; you can also retry it here.</span><span style="flex:1"></span><button class="ghost" id="selFailed" style="display:none" onclick="selFailedOnly()"></button><button class="retrySel" style="display:none" onclick="retrySelected('live')"></button></div>
+      <div class="tbl-wrap" style="max-height:70vh">
+        <table><thead><tr><th style="width:28px"><input type="checkbox" class="retryAll" data-t="live" aria-label="Select every failed PI" onclick="selAllRetry('live',this.checked)"></th><th>PI Number</th><th>Preview</th><th>Attachment</th><th>Data extraction</th>
+          <th>Cross-check</th><th>Final result</th><th>ERP action</th><th>Remark / retry</th></tr></thead>
+        <tbody id="livePis"></tbody></table>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="ptitle"><b>ERP action log</b><span class="mini">Every pass and send back, and every change of the switch.</span><span style="flex:1"></span><a class="link" href="/api/actions/log.csv">⤓ CSV</a></div>
+      <div class="tbl-wrap" style="max-height:44vh"><table><thead><tr><th>Time</th><th>PI Number</th><th>Check result</th><th>ERP task</th><th>Remarks</th><th>Execution result</th></tr></thead>
+        <tbody id="actLog"></tbody></table></div>
+    </div>
+
+    <details class="adv">
+      <summary>Advanced · fixture register (JSON)</summary>
+      <div class="panel" style="margin-top:10px">
+        <div class="toolbar"><button class="ghost" onclick="formatRegister()">Format JSON</button>
+          <button class="ghost" onclick="saveRegister()">Save register</button>
+          <span class="mini">The sample register used by the fixture driver.</span></div>
+        <div id="regSummary" class="mini" style="margin-bottom:8px"></div>
+        <textarea id="regJson"></textarea>
+      </div>
+    </details>
+  </section>
+
+  <!-- LIVE LOGS -->
+  <section class="section" id="logs">
+    <h2>Live Execution Logs</h2><div class="lead">Every automation step, streamed live with timestamps, PI # and stage. Real backend events — preserved across refresh, restart and job completion.</div>
+    <div class="panel">
+      <div class="toolbar">
+        <select id="logExec" onchange="openStreamFor($('#logExec').value)" style="max-width:260px"></select>
+        <input id="logSearch" placeholder="Search message / PI…" style="max-width:220px" oninput="renderLogs()">
+        <select id="logLevel" onchange="renderLogs()" style="max-width:140px">
+          <option value="">All levels</option><option>INFO</option><option>SUCCESS</option>
+          <option>WARNING</option><option>ERROR</option></select>
+        <label class="switch mini"><input type="checkbox" id="logPause" onchange="LOG.paused=this.checked"> Pause</label>
+        <label class="switch mini"><input type="checkbox" id="logAuto" checked onchange="LOG.auto=this.checked"> Auto-scroll</label>
+        <span class="spacer" style="flex:1"></span>
+        <button class="ghost" onclick="exportLogs('txt')">⤓ TXT</button>
+        <button class="ghost" onclick="exportLogs('csv')">⤓ CSV</button>
+        <button class="ghost" onclick="exportLogs('pdf')">⤓ PDF</button>
+      </div>
+      <div class="console" id="logConsole"></div>
+      <div class="mini" id="logFoot" style="margin-top:6px"></div>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section class="section" id="settings">
+    <h2>Settings</h2><div class="lead">Runtime configuration for the bot and the live ERP driver.</div>
+    <div class="panel"><b>Run</b>
+      <div class="row">
+        <div><label>Submitted By filter (blank = all)</label><input id="s_subby"></div>
+        <div><label>Fixtures dir</label><input id="s_fix"></div>
+      </div>
+      <div class="row">
+        <div><label>ERP driver</label><select id="s_driver"><option value="fixture">fixture (demo/JSON)</option><option value="desktop">desktop (live ERP)</option></select></div>
+        <div><label class="switch" style="margin-top:28px"><input id="s_dry" type="checkbox" style="width:auto"> Dry-run by default</label></div>
+      </div>
+    </div>
+    <div class="panel"><b>ERP (desktop driver)</b>
+      <div class="row">
+        <div><label>ERP URL (opened in Safari)</label><input id="s_url" placeholder="http://ERP-HOST:8888/forms/frmservlet?config=ananta"></div>
+        <div><label>Safari path (blank = auto-detect)</label><input id="s_browser" placeholder="C:\Program Files\Safari\Safari.exe"></div>
+      </div>
+      <div class="row">
+        <div><label>Window title (regex)</label><input id="s_win"></div>
+        <div><label>Capture save dir</label><input id="s_save"></div>
+      </div>
+      <label>Bot user names (3 passes — passwords set via env vars on the ERP host)</label>
+      <div class="row">
+        <div><input id="s_u1" placeholder="user 1"></div><div><input id="s_u2" placeholder="user 2"></div><div><input id="s_u3" placeholder="user 3"></div>
+      </div>
+    </div>
+    <button onclick="saveSettings()">Save settings</button>
+  </section>
+
+  <!-- ACCOUNT -->
+  <section class="section" id="account">
+    <h2>Account</h2><div class="lead">Change the superadmin password.</div>
+    <div class="panel" style="max-width:420px">
+      <label>New password</label><input id="pw1" type="password">
+      <label>Confirm password</label><input id="pw2" type="password">
+      <div style="margin-top:16px"><button onclick="changePw()">Update password</button></div>
+    </div>
+  </section>
+</main>
+<dialog id="actDlg" aria-labelledby="actTitle">
+  <h3 id="actTitle">Execute PI Actions</h3>
+  <div class="mini" id="actLead" role="status"></div>
+  <div id="actSum"></div>
+  <div class="tbl-wrap" id="actTbl" style="max-height:46vh;margin-top:14px"><table><thead><tr><th style="width:28px"><input type="checkbox" id="actAll" aria-label="Select every PI with a clear result" onclick="tickActions(this.checked)"></th><th>PI Number</th><th>Check result</th><th>ERP task</th><th>Remarks</th></tr></thead><tbody id="actRows"></tbody></table></div>
+  <div id="actManual"></div>
+  <div class="mini" id="actWarn" style="margin-top:14px;color:#fcd34d">This changes the PIs in the ERP and cannot be undone from this panel. Keep the PI Register open with the submitted list, and leave the mouse and keyboard alone until it has finished.</div>
+  <div class="toolbar" id="actOff" style="display:none;margin:14px 0 0;flex-wrap:nowrap"><span role="status" style="font-size:13px;flex:1"><b>Automated PI actions are OFF.</b> Switch them ON to be able to confirm. From then on every new check is also acted on at once.</span><button id="actOn" style="white-space:nowrap" onclick="switchActions(true)">Switch ON</button></div>
+  <div class="foot"><button class="ghost" onclick="$('#actDlg').close()">Cancel</button><button id="actGo" onclick="confirmActions(this)" disabled></button></div>
+</dialog>
+<dialog id="onDlg" aria-labelledby="onTitle" style="width:min(560px,94vw)">
+  <h3 id="onTitle">Switch ON automated PI actions?</h3>
+  <div style="font-size:14px;line-height:1.6">While ON, the bot acts in the ERP right after each check, <b>without asking again</b>:
+    <ul style="margin:8px 0;padding-left:20px"><li>PASS becomes PI Verified By Team ERP, without remarks.</li><li>MISMATCH becomes PI Send Back To Merchant, with the remark for that PI.</li><li>Manual Review and every uncertain result is left to you.</li></ul>
+    This cannot be undone from the panel. PIs that were already checked are not touched.</div>
+  <div class="foot"><button class="ghost" onclick="$('#onDlg').close()">Cancel</button><button onclick="$('#onDlg').close();setActions(true)">Switch ON</button></div>
+</dialog>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+async function api(path, method="GET", body){
+  const o = {method, headers:{}};
+  if(body!==undefined){ o.headers["Content-Type"]="application/json"; o.body=JSON.stringify(body); }
+  const r = await fetch(path, o);
+  if(r.status===401){ location.href="/login"; return; }
+  const ct = r.headers.get("content-type")||"";
+  const data = ct.includes("json") ? await r.json() : await r.text();
+  if(!r.ok) throw new Error((data && data.error) || ("HTTP "+r.status));
+  return data;
+}
+function toast(msg){ const t=$("#toast"); t.textContent=msg; t.classList.add("show"); setTimeout(()=>t.classList.remove("show"),2200); }
+
+// nav
+document.querySelectorAll("#nav a").forEach(a=>a.onclick=()=>{
+  document.querySelectorAll("#nav a").forEach(x=>x.classList.remove("active"));
+  a.classList.add("active");
+  document.querySelectorAll(".section").forEach(s=>s.classList.remove("active"));
+  $("#"+a.dataset.s).classList.add("active");
+  const s=a.dataset.s;
+  if(s==="report"){ loadReport(); loadDashboard(); checkReport(); loadHistory(); }
+  else if(s==="dashboard") loadDashboard();
+  else if(s==="pis"){ loadPis(); loadLive(); }
+  else if(s==="logs") loadLogs();
+});
+function gotoSection(s){ const a=document.querySelector(`#nav a[data-s="${s}"]`); if(a) a.click(); }
+
+// ---- dashboard ----
+async function loadStatus(){
+  const s = await api("/api/status");
+  $("#pwbanner").innerHTML = s.must_change_password ?
+    '<div class="banner">You are using the default password. Change it in <b>Account</b>.</div>' : "";
+}
+const card=(n,l)=>`<div class="card"><div class="n">${n}</div><div class="l">${l}</div></div>`;
+const cardc=(n,l,c)=>`<div class="card"><div class="n" style="color:${c}">${n}</div><div class="l">${l}</div></div>`;
+const money=v=> (v||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+
+// ---- overview: every figure comes from /api/dashboard, i.e. the stored validation runs ----
+let DASH=null, REC={filter:"all"};
+const VERDICT={passed:["✓","Passed"],sent_back:["!","Sent back"],manual_review:["?","Manual review"],not_completed:["✕","Not completed"]};
+const vtag=v=>`<span class="tag ${v}">${(VERDICT[v]||["",v]).join(" ")}</span>`;
+const when=t=>{ const d=new Date(t); return isNaN(d)?"":d.toLocaleString(undefined,{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}); };
+const dur=s=>{ if(s==null) return ""; if(s<60) return (s<10&&s%1?s.toFixed(1):Math.round(s))+"s"; s=Math.round(s);
+  const h=Math.floor(s/3600), m=Math.floor(s%3600/60); return h?`${h}h ${m}m`:`${m}m ${s%60}s`; };
+const usd=v=>v==null?"":"$"+money(v);
+const emptyBox=(t,d)=>`<div class="empty"><b>${t}</b>${d}</div>`;
+async function loadDashboard(){
+  try{ DASH=await api("/api/dashboard"); if(DASH) renderDashboard(); }
+  catch(e){ $("#ovUpdated").textContent="Could not refresh: "+e.message; }
+}
+function renderDashboard(){
+  const d=DASH, s=d.summary, any=s.checked>0;
+  $("#ovUpdated").textContent="Updated "+new Date(d.updated).toLocaleTimeString();
+  const kpi=(l,n,sub,go,dot)=>`<button class="kpi" onclick="${go}"><div class="l">${dot?`<span class="dot ${dot}"></span>`:""}${l}</div><div class="n">${n}</div><div class="s">${sub}</div></button>`;
+  $("#ovKpis").innerHTML=
+    kpi("Total PIs checked",s.checked,s.not_completed?`${s.not_completed} more not completed`:any?"With a final result":"No results yet","showRecords('checked')")+
+    kpi("Passed",s.passed,any?"All checks matched":"No results yet","showRecords('passed')","g")+
+    kpi("Sent back",s.sent_back,any?"Need correction":"No results yet","showRecords('sent_back')","a")+
+    kpi("Manual review",s.manual_review||0,s.manual_review?"Unclear scans":"None waiting","showRecords('manual_review')","v")+
+    kpi("Pass rate",s.pass_rate==null?"–":s.pass_rate+"%",any?`${s.passed} of ${s.checked}`:"No results yet","showRecords('checked')")+
+    kpi("PI value checked",usd(s.value),"ERP amounts","showRecords('checked')")+
+    kpi("Pending PIs",s.pending,s.register?`Of ${s.register} in the PI Register`:"PI Register is empty","showPending()","b");
+  $("#ovRecent").innerHTML=d.recent.length?`<table><thead><tr><th>PI Number</th><th>Supplier</th><th>PI date</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead><tbody>`+
+    d.recent.map(r=>`<tr><td class="mono">${esc(r.pi_number)}</td><td>${esc(r.supplier)}</td><td style="white-space:nowrap">${esc(r.pi_date)}</td><td class="num">${usd(r.amount)}</td><td>${vtag(r.verdict)}</td><td class="num">${reportLink(r)}</td></tr>`).join("")+"</tbody></table>"
+    :emptyBox("No PIs validated yet","Select PIs in PI Register &amp; Live to run the first validation.");
+  const max=Math.max(1,...d.mismatches.map(m=>m.count));
+  $("#ovMisNote").textContent=s.sent_back?`PIs affected, of ${s.sent_back} sent back`:"";
+  $("#ovMis").innerHTML=s.sent_back?d.mismatches.map(m=>`<div class="hb" title="${esc(m.label)}: ${m.count} of ${s.sent_back} sent-back PIs"><span>${esc(m.label)}</span><div class="trk"><div class="fil ${m.count?"":"zero"}" style="width:${m.count/max*100}%"></div></div><span class="v">${m.count}</span></div>`).join("")
+      +`<div class="mini" style="margin-top:10px">One PI can have several mismatches. Other checks include charges, currency, UOM and missing attachments.</div>`
+    :emptyBox("No mismatches",any?"Every checked PI passed.":"Counts appear after the first validation.");
+  $("#ovActivity").innerHTML=d.activity.length?d.activity.map(a=>{
+    const parts=[a.passed&&a.passed+" passed",a.sent_back&&a.sent_back+" sent back",a.manual_review&&a.manual_review+" for manual review",a.not_completed&&a.not_completed+" not completed"].filter(Boolean).join(", ");
+    const live=a.state==="running"||a.state==="paused";
+    return `<div class="act"><div class="top"><span><b>${when(a.started)}</b> · ${a.total} PI${a.total===1?"":"s"}${parts?": "+parts:""}</span>
+      <span class="mini">${live?`<span class="tag active">● ${esc(a.state)}</span>`:(a.state!=="done"?esc(a.state)+" · ":"")+(a.seconds!=null?"took "+dur(a.seconds):"")}
+      ${a.has_report?` · <a class="link" target="_blank" href="/api/executions/${encodeURIComponent(a.exec_id)}/report">Report</a>`:""} · <button class="link" onclick="viewExecLogs('${escAttr(a.exec_id)}')">Logs</button></span></div>
+      ${a.error?`<div class="err">${esc(a.error)}</div>`:""}</div>`; }).join("")
+    :emptyBox("No processing yet","Batches appear here with their duration and any errors.");
+  renderRecords();
+}
+const reportLink=r=>r.report?`<a class="link" target="_blank" href="${escAttr(r.report)}">View report</a>`:`<span class="mini">No report saved</span>`;
+const REC_FILTERS=[["checked","Checked"],["passed","Passed"],["sent_back","Sent back"],["manual_review","Manual review"],["not_completed","Not completed"],["all","All"]];
+const recMatch=(r,f)=>f==="all"||(f==="checked"?["passed","sent_back"].includes(r.verdict):r.verdict===f);
+function showRecords(f){ REC.filter=f; $("#recSearch").value=""; gotoSection("report"); renderRecords(); window.scrollTo(0,0); }
+function renderRecords(){
+  if(!DASH) return; const all=DASH.records, q=($("#recSearch").value||"").toLowerCase();
+  $("#recChips").innerHTML=REC_FILTERS.map(([k,l])=>`<button class="ghost" aria-pressed="${REC.filter===k}" onclick="REC.filter='${k}';renderRecords()">${l} ${all.filter(r=>recMatch(r,k)).length}</button>`).join("");
+  const rows=all.filter(r=>recMatch(r,REC.filter)&&(!q||(r.pi_number+" "+r.supplier).toLowerCase().includes(q)));
+  const name=k=>(DASH.mismatches.find(m=>m.key===k)||{}).label||({discount_charge:"Charge",currency:"Currency",uom:"UOM",hs_code:"HS code",attachment:"Attachment missing or unreadable"}[k]||k);
+  $("#recRows").innerHTML=rows.map(r=>`<tr><td>${selBox("rec",r.retryable,r.exec_id,r.index,r.pi_number)}</td><td class="mono">${esc(r.pi_number)}</td><td>${esc(r.supplier)}</td><td style="white-space:nowrap">${esc(r.pi_date)}</td><td class="num">${usd(r.amount)}</td><td>${vtag(r.verdict)}</td>
+    <td class="mini">${esc(["not_completed","manual_review"].includes(r.verdict)?r.remark:r.verdict==="passed"?"":r.mismatch_fields.map(name).join(", "))}</td><td class="mini" style="white-space:nowrap">${when(r.checked_at)}</td><td class="num" style="white-space:nowrap">${r.retryable||RETRY.jobs[rkey(r.exec_id,r.index)]?retryBtn(r.exec_id,r.index,r.pi_number)+" ":""}${reportLink(r)}</td></tr>`).join("")
+    ||`<tr><td colspan="9">${emptyBox("No PI records here",q?"Nothing matches this search.":"Results appear after a validation run.")}</td></tr>`;
+  syncSel("rec");
+}
+function showPending(){ PIS.only=new Set((DASH&&DASH.pending_ids)||[]); PIS.page=1; $("#piSearch").value=""; gotoSection("pis"); window.scrollTo(0,0); }
+function clearPending(){ PIS.only=null; PIS.page=1; renderPis(); }
+setInterval(()=>{ if(!document.hidden && $("#dashboard").classList.contains("active")) loadDashboard(); }, 5000);
+
+const fmt=v=> v===null||v===undefined?"(blank)":(Array.isArray(v)?v.join(", "):v);
+const esc=s=> (""+s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const escAttr=s=> (""+s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function copyRemark(btn){
+  const text=btn.getAttribute("data-remark")||"";
+  try{
+    if(navigator.clipboard && window.isSecureContext){ await navigator.clipboard.writeText(text); }
+    else{ const ta=document.createElement("textarea"); ta.value=text; ta.style.position="fixed"; ta.style.opacity="0";
+          document.body.appendChild(ta); ta.focus(); ta.select(); document.execCommand("copy"); ta.remove(); }
+    const old=btn.textContent; btn.textContent="Copied ✓"; setTimeout(()=>{btn.textContent=old;},1400);
+    toast("Return remark copied");
+  }catch(e){ toast("Copy failed — select the remark text manually"); }
+}
+
+const RPT={changed:0,info:null};
+function loadReport(){                                  // keeps the reader's place in the report
+  const f=$("#reportFrame"); let y=0; const run=(RPT.info||{}).exec_id; if(run===RPT.shown) try{ y=f.contentWindow.scrollY; }catch(_){} RPT.shown=run;
+  f.onload=()=>{ try{ f.contentWindow.scrollTo(0,y); }catch(_){} }; f.src="/api/report?"+Date.now(); showReportInfo(); }
+function showReportInfo(){
+  const i=RPT.info, n=Object.keys(RETRY.jobs).length, at=(d,o)=>new Date(d).toLocaleString([],o); if(!i||!i.changed) return;
+  $("#reportInfo").textContent=(i.started?`Run of ${at(i.started,{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})} · `:"")+`updated ${at(i.changed*1000,{hour:"2-digit",minute:"2-digit",second:"2-digit"})}`
+    +(n?` · checking ${n} PI${n>1?"s":""} again, updates as each one finishes`:""); }
+async function checkReport(){                           // a run or retry, started from any tab, changed the report
+  let i; try{ i=await api("/api/report/info"); }catch(_){ return; } if(!i) return;
+  const changed=i.changed!==RPT.changed; RPT.info=i; RPT.changed=i.changed;
+  if(changed){ loadReport(); loadDashboard(); } else showReportInfo(); }
+setInterval(()=>{ if(!document.hidden && $("#report").classList.contains("active")) checkReport(); }, 2000);
+function exportReportPdf(){
+  const f=$("#reportFrame");
+  try{ f.contentWindow.focus(); f.contentWindow.print(); }
+  catch(e){ window.open("/api/report","_blank"); toast("Opened report in a new tab — use the browser's Save as PDF"); }
+}
+
+// ---- checklist ----
+let CL;
+async function loadChecklist(){
+  CL = await api("/api/config/checklist");
+  $("#t_amount").value=CL.tolerance.amount_usd; $("#t_qty").value=CL.tolerance.quantity_units;
+  $("#t_rate").value=CL.tolerance.rate_rel; $("#t_date").value=CL.tolerance.date_days;
+  $("#uom_acc").value=(CL.uom.accessories||[]).join(", "); $("#uom_fab").value=(CL.uom.fabric||[]).join(", ");
+  $("#fz_sup").value=CL.fuzzy.supplier_name; $("#fz_item").value=CL.fuzzy.item_name;
+  CL.fuzzy.item_description = CL.fuzzy.item_description ?? 0.55;
+  $("#fz_desc").value=CL.fuzzy.item_description;
+  CL.mandatory_criteria = CL.mandatory_criteria || ["pi_number","supplier_name","pi_date",
+                                                    "item_name","total_amount"];
+  CL.own_company_names = CL.own_company_names || ["ANANTA"];
+  CL.descriptions = CL.descriptions || {accept_numeric_identity:true};
+  $("#own_names").value=CL.own_company_names.join(", ");
+  CL.scan=Object.assign({min_confidence:80,min_readings:3,agreeing_readings:2},CL.scan);
+  $("#sc_conf").value=CL.scan.min_confidence; $("#sc_diff").value=CL.scan.min_readings; $("#sc_agree").value=CL.scan.agreeing_readings;
+  $("#desc_numeric").checked = CL.descriptions.accept_numeric_identity !== false;
+  const mand = new Set(CL.mandatory_criteria);
+  $("#mandList").innerHTML = CL.mandatory_criteria
+      .map((k,i)=>`${i+1}. ${esc((CL.fields[k]||{}).label || k)}`).join(" &nbsp;·&nbsp; ");
+  let h="";
+  for(const [k,f] of Object.entries(CL.fields)){
+    h+=`<tr data-k="${k}"><td class="mono">${k}</td>`+
+       `<td style="text-align:center">${mand.has(k)?"★":""}</td>`+
+       `<td><input class="f_label" value="${esc(f.label)}"></td>`+
+       `<td><input type="checkbox" class="f_acc" ${f.accessories?"checked":""} style="width:auto"></td>`+
+       `<td><input type="checkbox" class="f_fab" ${f.fabric?"checked":""} style="width:auto"></td>`+
+       `<td><input type="checkbox" class="f_chk" ${f.check!==false?"checked":""} style="width:auto"></td></tr>`;
+  }
+  $("#fieldRows").innerHTML=h;
+}
+async function saveChecklist(){
+  CL.tolerance.amount_usd=+$("#t_amount").value; CL.tolerance.quantity_units=+$("#t_qty").value;
+  CL.tolerance.rate_rel=+$("#t_rate").value; CL.tolerance.date_days=+$("#t_date").value;
+  CL.uom.accessories=splitList($("#uom_acc").value); CL.uom.fabric=splitList($("#uom_fab").value);
+  CL.fuzzy.supplier_name=+$("#fz_sup").value; CL.fuzzy.item_name=+$("#fz_item").value;
+  CL.fuzzy.item_description=+$("#fz_desc").value;
+  CL.own_company_names=splitList($("#own_names").value).map(s=>s.toUpperCase());
+  const lim=(id,lo,hi,d)=>Math.min(hi,Math.max(lo,+$(id).value||d));
+  CL.scan={min_confidence:lim("#sc_conf",50,100,80),min_readings:lim("#sc_diff",3,6,3),agreeing_readings:lim("#sc_agree",2,6,2)};
+  CL.descriptions = CL.descriptions || {};
+  CL.descriptions.accept_numeric_identity = $("#desc_numeric").checked;
+  document.querySelectorAll("#fieldRows tr").forEach(tr=>{
+    const k=tr.dataset.k, f=CL.fields[k];
+    f.label=tr.querySelector(".f_label").value;
+    f.accessories=tr.querySelector(".f_acc").checked;
+    f.fabric=tr.querySelector(".f_fab").checked;
+    f.check=tr.querySelector(".f_chk").checked;
+  });
+  await api("/api/config/checklist","POST",CL); toast("Checklist saved");
+}
+const splitList=s=>s.split(",").map(x=>x.trim()).filter(Boolean);
+
+// ---- suppliers ----
+let SUP;
+async function loadSuppliers(){ SUP=await api("/api/config/suppliers"); renderSup(); }
+function renderSup(){
+  let h="";
+  (SUP.profiles||[]).forEach((p,i)=>{
+    h+=`<tr><td><input value="${esc(p.match)}" data-i="${i}" data-f="match" class="mono"></td>`+
+       `<td><input value="${esc(p.name||"")}" data-i="${i}" data-f="name"></td>`+
+       `<td><input type="number" value="${p.rate_basis}" data-i="${i}" data-f="rate_basis" style="width:110px"></td>`+
+       `<td><button class="danger" onclick="delSupplier(${i})">✕</button></td></tr>`;
+  });
+  $("#supRows").innerHTML=h;
+}
+function collectSup(){
+  document.querySelectorAll("#supRows input").forEach(inp=>{
+    const p=SUP.profiles[+inp.dataset.i];
+    p[inp.dataset.f]= inp.dataset.f==="rate_basis" ? +inp.value : inp.value;
+  });
+}
+function addSupplier(){ collectSup(); (SUP.profiles=SUP.profiles||[]).push({match:"",name:"",rate_basis:1}); renderSup(); }
+function delSupplier(i){ collectSup(); SUP.profiles.splice(i,1); renderSup(); }
+async function saveSuppliers(){ collectSup(); await api("/api/config/suppliers","POST",SUP); toast("Suppliers saved"); }
+
+// ---- register ----
+async function loadRegister(){
+  const reg = await api("/api/register");
+  $("#regJson").value = JSON.stringify(reg, null, 2);
+  $("#regSummary").innerHTML = '<b>'+reg.length+' PI(s)</b> — '+
+    reg.map(r=>`<span class="mono">${esc(r.pi_number)}</span> (${esc(r.pi_type||"")})`).join(" · ");
+}
+function formatRegister(){ try{ $("#regJson").value=JSON.stringify(JSON.parse($("#regJson").value),null,2);}catch(e){toast("Invalid JSON");}}
+async function saveRegister(){
+  let data; try{ data=JSON.parse($("#regJson").value);}catch(e){ return toast("Invalid JSON: "+e.message); }
+  await api("/api/register","POST",data); toast("Register saved"); loadRegister(); loadStatus();
+}
+
+// ---- settings ----
+let ST;
+async function loadSettings(){
+  ST=await api("/api/config/settings"); const r=ST.run||{}, e=ST.erp||{};
+  $("#s_subby").value=r.submitted_by||""; $("#s_fix").value=r.fixtures_dir||"";
+  $("#s_driver").value=r.erp_driver||"fixture"; $("#s_dry").checked=!!r.dry_run;
+  $("#s_win").value=e.window_title||""; $("#s_save").value=e.save_dir||"";
+  $("#s_url").value=e.url||""; $("#s_browser").value=e.browser_path||"";
+  const u=e.users||[]; $("#s_u1").value=u[0]||""; $("#s_u2").value=u[1]||""; $("#s_u3").value=u[2]||"";
+}
+async function saveSettings(){
+  ST.run=ST.run||{}; ST.erp=ST.erp||{};
+  ST.run.submitted_by=$("#s_subby").value; ST.run.fixtures_dir=$("#s_fix").value;
+  ST.run.erp_driver=$("#s_driver").value; ST.run.dry_run=$("#s_dry").checked;
+  ST.erp.window_title=$("#s_win").value; ST.erp.save_dir=$("#s_save").value;
+  ST.erp.url=$("#s_url").value; ST.erp.browser_path=$("#s_browser").value;
+  ST.erp.users=[$("#s_u1").value,$("#s_u2").value,$("#s_u3").value];
+  await api("/api/config/settings","POST",ST); toast("Settings saved"); loadStatus();
+}
+
+// ---- account ----
+async function changePw(){
+  if($("#pw1").value!==$("#pw2").value) return toast("Passwords do not match");
+  try{ await api("/api/account/password","POST",{new_password:$("#pw1").value});
+    $("#pw1").value=$("#pw2").value=""; toast("Password updated"); loadStatus(); }
+  catch(e){ toast(e.message); }
+}
+
+// ================= PI Register (bulk selection) =================
+let PIS={records:[],only:null,selected:new Set(),page:1,pageSize:25,sort:{c:null,dir:1}};
+async function loadPis(){
+  if(PIS.records.length){ renderPis(); return; }
+  try{ const r=await api("/api/pis/list"); if(r.records&&r.records.length){ PIS.records=r.records; } }catch(e){}
+  renderPis();
+}
+async function importExcel(input){
+  const file=input.files&&input.files[0]; input.value="";   // allow re-importing the same file
+  if(!file) return;
+  $("#piMsg").textContent="Importing "+file.name+"…";
+  try{
+    const fd=new FormData(); fd.append("file",file);
+    const res=await fetch("/api/pis/import",{method:"POST",body:fd});
+    const r=await res.json();
+    if(!res.ok) throw new Error(r.error||("HTTP "+res.status));
+    PIS.records=r.records||[]; PIS.selected=new Set(); PIS.page=1;
+    $("#piMsg").textContent="Imported "+r.count+" PI(s) from "+file.name+".";
+    renderPis(); toast("Imported "+r.count+" PI(s)");
+  }catch(e){ $("#piMsg").textContent="Import error: "+e.message; toast(e.message); }
+}
+async function fetchPis(){
+  $("#piMsg").textContent="Fetching from ERP…";
+  try{
+    const r=await api("/api/pis/fetch","POST",{});
+    PIS.records=r.records||[]; PIS.selected=new Set(); PIS.page=1;
+    $("#piMsg").textContent=`Fetched ${r.count} PI(s) via ${r.strategy}.`;
+    renderPis(); toast("PI list updated from ERP");
+  }catch(e){ $("#piMsg").textContent="Error: "+e.message; }
+}
+function piFiltered(){
+  const q=($("#piSearch").value||"").toLowerCase();
+  let rows=PIS.records.filter(r=>!PIS.only||PIS.only.has(r.id)).filter(r=>!q||[r.pi_number,r.supplier,r.submitted_by].some(v=>(""+(v||"")).toLowerCase().includes(q)));
+  if(PIS.sort.c){ const c=PIS.sort.c,d=PIS.sort.dir;
+    rows=rows.slice().sort((a,b)=>{ let x=a[c],y=b[c];
+      if(c==="amount"){x=+x||0;y=+y||0;} else {x=(""+(x||"")).toLowerCase();y=(""+(y||"")).toLowerCase();}
+      return x<y?-d:x>y?d:0; }); }
+  return rows;
+}
+function renderPis(){
+  const rows=piFiltered(), ps=PIS.pageSize, n=rows.length, pages=Math.max(1,Math.ceil(n/ps));
+  if(PIS.page>pages) PIS.page=pages;
+  const start=(PIS.page-1)*ps, page=rows.slice(start,start+ps);
+  let h="";
+  for(const r of page){ const sel=PIS.selected.has(r.id);
+    h+=`<tr class="${sel?'sel':''}"><td><input type="checkbox" ${sel?'checked':''} onclick="togglePi('${r.id}',this.checked)"></td>`+
+       `<td class="mono">${esc(r.pi_number||r.id)}</td><td>${esc(r.pi_date||'')}</td>`+
+       `<td>${esc(r.supplier||'')}</td><td>${r.amount!=null?('$'+money(r.amount)):''}</td>`+
+       `<td>${esc(r.submitted_by||'')}</td>`+
+       `<td>${r.doc_available?'<span class="pill st-matched">Yes</span>':'<span class="pill st-failed">Missing</span>'}</td></tr>`;
+  }
+  $("#piRows").innerHTML=h||`<tr><td colspan="7" class="mini" style="padding:16px">No PIs yet — “Import Excel” or “Fetch PIs from ERP”.</td></tr>`;
+  $("#piCounts").innerHTML=`<b>${PIS.selected.size}</b> selected · ${n} shown · ${PIS.records.length} total`;
+  $("#piOnly").innerHTML=PIS.only?` · Showing pending PIs only. <button class="link" onclick="clearPending()">Show all</button>`:"";
+  $("#piPager").innerHTML=`<button class="ghost" onclick="piPage(-1)">‹ Prev</button> <span>page ${PIS.page} / ${pages}</span> <button class="ghost" onclick="piPage(1)">Next ›</button>`;
+  const allsel=page.length && page.every(r=>PIS.selected.has(r.id)); $("#piAll").checked=!!allsel;
+}
+function piPage(d){ PIS.page+=d; if(PIS.page<1)PIS.page=1; renderPis(); }
+function togglePi(id,on){ on?PIS.selected.add(id):PIS.selected.delete(id); renderPis(); }
+function selectAllPis(on){ const rows=piFiltered(); rows.forEach(r=>on?PIS.selected.add(r.id):PIS.selected.delete(r.id)); renderPis(); }
+document.querySelectorAll('#piTable th[data-c]').forEach(th=>th.onclick=()=>{
+  const c=th.dataset.c; PIS.sort.dir=(PIS.sort.c===c)?-PIS.sort.dir:1; PIS.sort.c=c; renderPis(); });
+async function processSelected(){
+  const ids=[...PIS.selected]; if(!ids.length) return toast("Select at least one PI");
+  const mode=($("#loginMode")&&$("#loginMode").value)||"manual";
+  let before=""; try{ const h=await api("/api/executions?limit=1"); before=(h[0]||{}).exec_id||""; }catch(e){}
+  seedLive(ids.length);                       // show Total Selected + Remaining immediately
+  $("#piMsg").textContent="Starting ("+mode+" login)…";
+  try{ const r=await api("/api/jobs","POST",{selected_pis:ids, login_mode:mode});
+    $("#piMsg").textContent="Processing started ("+r.detail+").";
+    toast("Processing "+ids.length+" PI(s) — "+mode+" login"); openActiveWhenReady(before);
+  }catch(e){ $("#piMsg").textContent="Error: "+e.message; }
+}
+// Immediately paint the stat tiles from the client-side selection, before the first SSE event.
+function seedLive(n){
+  if(STREAM.es){ STREAM.es.close(); STREAM.es=null; } STREAM.meta=null; LIVE.open.clear();
+  $("#liveHead").innerHTML='Starting <b>'+n+'</b> selected PI(s)…';
+  $("#liveCards").innerHTML=liveStats({total:n,remaining:n});
+  $("#livePis").innerHTML='<tr><td colspan="9" class="mini" style="padding:12px">Waiting for the first PI…</td></tr>';
+  updateLoader({total:n}, "starting", null, []);
+}
+// The live loading screen: a spinner + progress bar + live stats, shown only while a run is active.
+function updateLoader(c, state, cur, pis){
+  c=c||{}; const on=["running","paused","starting","stopping"].includes(state);
+  const el=$("#liveLoader"); if(!el) return; el.classList.toggle("on", on);
+  if(!on) return;
+  const act=STREAM.meta&&STREAM.meta.acting, note=state==="paused"&&STREAM.meta&&STREAM.meta.pause_note;
+  if(note){ $("#loaderTitle").textContent="Paused: waiting for you in the ERP"; $("#loaderSub").textContent=note+" Finished PIs and the waiting list are kept."; return; }
+  if(act&&act.of&&state!=="starting"){ const q=Math.round((act.n-1)/act.of*100);        // passing or sending back in the ERP
+    $("#loaderTitle").textContent=(state==="paused"?"Paused before ":"ERP action for ")+act.pi_number; $("#loaderSub").textContent=`${act.n} of ${act.of} · ${STREAM.meta.message||""}`;
+    $("#loaderBar").classList.remove("indet"); $("#loaderBarFill").style.width=q+"%"; $("#loaderPct").textContent=q+"%"; return; }
+  const total=+c.total||0, done=+c.processed||0, p=(pis||[]).find(x=>x.status==="processing");
+  // overall progress counts finished stages, so it moves while a single PI is being worked on
+  const pct=total?Math.min(100,Math.round((pis||[]).reduce((a,x)=>a+piProgress(x),0)/total)):0;
+  $("#loaderTitle").textContent = state==="paused" ? "Paused" : state==="stopping" ? "Stopping"
+    : act ? (act.action==="pass"?"Passing ":"Sending back ")+act.pi_number+" in the ERP" : (cur ? ("Processing "+cur) : (state==="starting" ? "Starting run…" : "Preparing…"));
+  const st=p&&p.stages&&Object.entries(p.stages).find(([k,v])=>v.state==="active");
+  $("#loaderSub").innerHTML = (st?`<b>${esc(STAGE_NAME[st[0]])}</b>${st[1].message?": "+esc(st[1].message):""} · <span data-since="${escAttr(st[1].started)}"></span> · `:"")
+    + (total ? `${done} of ${total} PIs finished` : "Waiting for the worker");
+  const bar=$("#loaderBar"), fill=$("#loaderBarFill");
+  if(total && state!=="starting"){ bar.classList.remove("indet"); fill.style.width=pct+"%"; $("#loaderPct").textContent=pct+"%"; }
+  else { bar.classList.add("indet"); fill.style.width=""; $("#loaderPct").textContent=""; }
+  if(act&&state==="running") $("#loaderSub").textContent=(STREAM.meta.message||"")+` · ${done} of ${total} PIs checked`;
+  if(state==="paused") $("#loaderSub").textContent=(p?"Leave the ERP screen as it is; Resume continues from this step. If the screen has changed, open the PI Register before you resume and this PI starts again.":"Keep the PI Register open, then press Resume.");
+  tickSince();
+}
+// Elapsed time of whatever is in progress; a stage far beyond its usual length is flagged as stuck.
+function tickSince(){ if(STREAM.meta&&STREAM.meta.state==="paused") return; document.querySelectorAll("[data-since]").forEach(e=>{ const s=(Date.now()-new Date(e.dataset.since))/1000;
+  if(!(s>=0)) return; e.textContent=s>90?dur(s)+" on this step, may be stuck":dur(s); e.style.color=s>90?"#fcd34d":""; }); }
+setInterval(tickSince,1000);
+
+// ================= live stream (feeds dashboard + logs) =================
+let STREAM={es:null,execId:null,meta:null};
+let LOG={events:[],max:0,paused:false,auto:true};
+function openStreamFor(execId){
+  if(STREAM.es){ STREAM.es.close(); STREAM.es=null; }
+  LOG.events=[]; LOG.max=0; renderLogs();
+  const url=execId?("/api/stream/"+encodeURIComponent(execId)):"/api/stream/active"; LIVE.open.clear();
+  const es=new EventSource(url); STREAM.es=es; STREAM.execId=execId||null;
+  es.onmessage=ev=>{ let e; try{e=JSON.parse(ev.data);}catch(_){return;} if(e.seq<=LOG.max)return; LOG.max=e.seq; LOG.events.push(e); appendLog(e); };
+  let wasLive=false, finished=-1, acted=null, did=false;
+  es.addEventListener("meta",ev=>{ try{ STREAM.meta=JSON.parse(ev.data); }catch(_){ return; }
+    const m=STREAM.meta, n=(m.counts||{}).processed||0; if(m.state==="running"||m.state==="paused") wasLive=true;
+    renderLive(); updateLiveControls();
+    if(finished>=0 && n!==finished){ loadDashboard(); loadActions(); }          // a PI just finished
+    finished=n; const now=(m.pis||[]).map(p=>(p.erp_action||{}).ts||"").join(); if(acted===null) acted=now; else if(now!==acted){ acted=now; did=true; loadActions(); } else if(m.acting) drawBatch(); });
+  es.addEventListener("end",()=>{ if(STREAM.es){STREAM.es.close();STREAM.es=null;}
+    // Keep every view in sync with the finished run: history, Overview figures and the report.
+    loadHistory(); loadDashboard(); updateLoader({}, "done");
+    if(wasLive){ checkReport(); toast(did?"Finished. See the ERP action log for every pass and send back.":"Run finished. Reports and figures are updated."); }
+    loadActions(); });
+  es.onerror=()=>{ /* EventSource auto-reconnects; since=0 replay + seq dedupe keep logs intact */ };
+}
+// `before` = the newest run when a new job was queued: wait for a newer one instead of showing that.
+async function openActiveWhenReady(before){
+  for(let i=0;i<(before===undefined?1:80);i++){ try{ const r=await api("/api/worker/status"); if(r.running&&r.running.exec_id){ openStreamFor(r.running.exec_id); return; }
+      if(before!==undefined){ const h=await api("/api/executions?limit=1"); if(h[0]&&h[0].exec_id!==before){ openStreamFor(h[0].exec_id); return; } } }catch(_){}
+    if(before!==undefined) await new Promise(res=>setTimeout(res,500)); }
+  if(before!==undefined){ $("#liveHead").textContent="The worker has not started this run yet. Restart the panel if this does not change."; updateLoader({}, "done"); return; }
+  openStreamFor("");   // the latest run
+}
+
+// ----- live dashboard -----
+const STAGE_LIST=[["selected","PI Selected"],["located","ERP PI Located"],["preview_opening","Preview Opening"],["preview_opened","Preview Opened"],
+  ["preview_extracted","Preview Data Extracted"],["preview_validated","Preview Validation Completed"],["attachment_opening","Attachment Opening"],
+  ["attachment_opened","Attachment Opened"],["attachment_extracted","Attachment Data Extracted"],["attachment_validated","Attachment Validation Completed"],
+  ["crosscheck","Preview vs Attachment Cross-Check"],["result","Final Result"]];
+const STAGE_NAME=Object.fromEntries(STAGE_LIST);
+const ICON={waiting:"",active:"●",done:"✓",failed:"✕",mismatch:"!",review:"?",skipped:"–"};
+const LIVE={open:new Set()};
+const tag=(st,t)=>`<span class="tag ${st}">${ICON[st]?ICON[st]+" ":""}${t}</span>`;
+function piProgress(p){ if(!p.stages) return ["pending","processing"].includes(p.status)?0:100;
+  const v=Object.values(p.stages); return Math.round(v.filter(s=>s.state!=="waiting"&&s.state!=="active").length/v.length*100); }
+function liveStats(c){
+  const s=c.stages, has=k=>s?s[k]||0:(c.total?"–":0);
+  const t=(n,l,d)=>`<div class="stat"><div class="n">${n}</div><div class="l">${d?`<span class="dot ${d}"></span>`:""}${l}</div></div>`;
+  // fully processed = both documents validated and cross-checked (older runs only stored a total)
+  const g=(l,h)=>`<div><div class="sgroup">${l}</div><div class="stats">${h}</div></div>`;
+  return `<div class="sgroups">`+
+    g("Progress",t(c.total||0,"PIs selected")+t(c.tracked===false?(c.processed||0):has("cross_checked"),"PIs processed")+t(c.remaining||0,"Remaining")+
+      t(`<span style="font-size:14px;overflow-wrap:anywhere">${c.processing?esc(c.processing):"None"}</span>`,"Processing now",c.processing?"b":""))+
+    g("Result",t(c.matched||0,"Matched","g")+t(c.mismatched||0,"Mismatched","a")+t(c.review||0,"Manual review","v")+t(c.failed||0,"Failed","r"))+
+    g("Preview",t(has("preview_opened"),"Opened")+t(has("preview_read"),"Read")+t(has("preview_passed"),"Check passed","g")+t(has("preview_failed"),"Check failed","r"))+
+    g("Attachment",t(has("attachment_opened"),"Opened")+t(has("attachment_read"),"Read")+t(has("attachment_passed"),"Check passed","g")+t(has("attachment_failed"),"Check failed","r"))+`</div>`;
+}
+function docTag(p,side){ const g=k=>p.stages[side+"_"+k].state;
+  if(g("validated")==="done") return tag("done","Check passed"); if(g("validated")==="failed") return tag("failed","Check failed");
+  for(const [k,f,a] of [["opening","Did not open","Opening"],["opened","Not saved","Opened, saving"],["extracted","Not readable","Reading"]]){
+    if(g(k)==="failed") return tag("failed",f); if(g(k)==="active") return tag("active",a); }
+  if(g("validated")==="active") return tag("active","Checking"); if(g("extracted")==="done") return tag("done","Read"); if(g("opened")==="done") return tag("done","Opened");
+  return g("opened")==="skipped"?tag("skipped","Not reached"):tag("waiting","Waiting"); }
+const gapList=p=>Object.entries(p.gaps||{}).flatMap(([k,v])=>v.map(g=>(k==="preview"?"ERP Preview: ":"Supplier attachment: ")+g));
+const gapNote=p=>{ const g=gapList(p); return g.length?`<div class="mini" style="color:#fcd34d;margin-top:3px" title="${escAttr(g.join("\n"))}">${g.length} open point${g.length>1?"s":""}</div>`:""; };
+function readTag(p){ const a=p.stages.preview_extracted.state,b=p.stages.attachment_extracted.state, n=(a==="done")+(b==="done");
+  if(a==="active"||b==="active") return tag("active","Reading "+(a==="active"?"Preview":"attachment"));
+  if(a==="failed"||b==="failed") return tag("failed",n+" of 2 read"); if(n===2) return tag("done","2 of 2 read")+gapNote(p);
+  return a==="skipped"||b==="skipped"?tag("skipped",n+" of 2 read"):tag("waiting",n?n+" of 2 read":"Waiting"); }
+const crossTag=p=>{ const s=p.stages.crosscheck.state; return tag(s,{waiting:"Waiting",active:"Comparing",done:"Matched",mismatch:"Mismatch",review:"Not certain",failed:"Failed",skipped:"Not reached"}[s]); };
+const FINAL={pending:["waiting","Waiting"],processing:["active","Processing"],matched:["done","PASS"],mismatched:["mismatch","MISMATCH"],review:["review","MANUAL REVIEW"],failed:["failed","FAILED"],stopped:["skipped","Stopped"]};
+function timeline(p){
+  if(!p.stages) return `<div class="mini">Stage details were not recorded for this run.</div><div style="margin-top:6px;font-size:12.5px">${esc(p.remark||"")}</div>${attempts(p)}`;
+  const clock=t=>t?new Date(t).toLocaleTimeString():"";
+  const ol=STAGE_LIST.map(([k,l])=>{ const s=p.stages[k];
+    const right=s.state==="active"?`<span data-since="${escAttr(s.started)}"></span><br>${clock(s.started)}`:s.finished?`${dur(s.seconds)}<br>${clock(s.finished)}`:"";
+    const msg=s.message||({waiting:"Waiting",skipped:"Not reached"}[s.state]||"");
+    return `<li class="${s.state}"><span class="ic" aria-hidden="true">${ICON[s.state]}</span><div>${l}<div class="m">${esc(msg)}</div></div><div class="t">${right}</div></li>`; }).join("");
+  const rows=(p.checks||[]).filter(c=>!c.ok||/Note:/.test(c.note||""));
+  const diff=rows.length?`<div class="scroll" style="margin-top:14px"><table><thead><tr><th>Check</th><th>ERP Preview</th><th>Supplier attachment</th><th>Detail</th></tr></thead><tbody>`+
+    rows.map(c=>`<tr><td style="white-space:nowrap">${esc(c.label)}${c.ok?" "+tag("waiting","Note only"):""}</td><td>${esc(c.erp.replace(/\.0$/,""))}</td><td>${esc(c.pi.replace(/\.0$/,""))}</td><td class="mini">${esc(c.note||"")}</td></tr>`).join("")+"</tbody></table></div>"
+    :(["failed","review"].includes(p.status)?`<div style="margin-top:12px;color:#fca5a5;font-size:12.5px">${esc(p.remark||"")}</div>`:"");
+  const [fix,noFix]=fixOf(p,STREAM.meta.pis.indexOf(p)), said=fix||noFix?`<div style="margin-top:12px;font-size:12.5px"><b>${fix?"Remark for the merchant:":"No remark:"}</b> ${esc(fix||noFix)}</div>`:"";
+  return `<div class="mini">${p.started?"Started "+clock(p.started):""}${p.seconds!=null?" · took "+dur(p.seconds):""}${p.attempt>1?" · attempt "+p.attempt:""}${p.supplier?" · "+esc(p.supplier):""}${p.report?` · <a class="link" target="_blank" href="/api/executions/${encodeURIComponent(STREAM.meta.exec_id)}/pi/${STREAM.meta.pis.indexOf(p)}/report">View report</a>`:""}${p.evidence_dir?` · <a class="link" target="_blank" href="/api/executions/${encodeURIComponent(STREAM.meta.exec_id)}/pi/${STREAM.meta.pis.indexOf(p)}/evidence">Source evidence</a>`:""}${p.scan_dir?` · <a class="link" target="_blank" href="/api/executions/${encodeURIComponent(STREAM.meta.exec_id)}/pi/${STREAM.meta.pis.indexOf(p)}/scan">Scan and OCR readings</a>`:""}</div>
+    <ol class="tl">${ol}</ol>${(p.unclear||[]).map(u=>`<div style="margin-top:10px;font-size:12.5px;color:#fcd34d">${esc(u)}</div>`).join("")}${diff}${said}${gapList(p).length?`<div style="margin-top:12px;font-size:12.5px"><b>Not read or not fitting (for information):</b><ul style="margin:4px 0 0;padding-left:18px">${gapList(p).map(g=>`<li>${esc(g)}</li>`).join("")}</ul></div>`:""}${attempts(p)}`;
+}
+// ----- retry one failed PI -----
+const RETRY={jobs:{}};                                  // "exec|index" -> queued or running
+const rkey=(e,i)=>e+"|"+i;
+const canRetry=p=>["failed","stopped","review"].includes(p.status)||(p.status==="mismatched"&&p.stages&&["preview","attachment"].some(d=>["opening","opened","extracted","validated"].some(k=>p.stages[d+"_"+k].state==="failed")));
+const retryBtn=(e,i,pi)=>RETRY.jobs[rkey(e,i)]?`<span class="tag active">● ${RETRY.jobs[rkey(e,i)]==="running"?"Retrying":"Retry queued"}</span>`
+  :`<button class="ghost" style="padding:5px 10px;font-size:12px" title="Open both documents again and re-check ${escAttr(pi)}" onclick="event.stopPropagation();retryPi('${escAttr(e)}',${+i},this)">↻ Retry</button>`;
+async function retryPi(exec,i,btn){ if(btn) btn.disabled=true; await retryMany([{exec_id:exec,index:i}]); }
+// Ticked failed PIs, separately for the live table and the Reports table.
+RETRY.sel={live:new Set(),rec:new Set()};
+const selBox=(t,ok,e,i,pi)=>ok&&!RETRY.jobs[rkey(e,i)]?`<input type="checkbox" class="rsel" data-t="${t}" data-k="${escAttr(rkey(e,i))}" aria-label="Select ${escAttr(pi)} for retry" ${RETRY.sel[t].has(rkey(e,i))?"checked":""} onclick="event.stopPropagation();RETRY.sel['${t}'][this.checked?'add':'delete'](this.dataset.k);syncSel('${t}')">`:"";
+function selAllRetry(t,on){ document.querySelectorAll(`.rsel[data-t="${t}"]`).forEach(x=>{ x.checked=on; RETRY.sel[t][on?"add":"delete"](x.dataset.k); }); syncSel(t); }
+const failedKeys=()=>((STREAM.meta||{}).pis||[]).flatMap((p,i)=>["failed","stopped"].includes(p.status)&&!RETRY.jobs[rkey(STREAM.meta.exec_id,i)]?[rkey(STREAM.meta.exec_id,i)]:[]);
+function selFailedOnly(){ RETRY.sel.live=new Set(failedKeys()); document.querySelectorAll('.rsel[data-t="live"]').forEach(x=>x.checked=RETRY.sel.live.has(x.dataset.k)); syncSel("live"); }
+function syncSel(t){                                    // only PIs that are shown and can still be retried stay ticked
+  const shown=[...document.querySelectorAll(`.rsel[data-t="${t}"]`)].map(x=>x.dataset.k), n=(RETRY.sel[t]=new Set(shown.filter(k=>RETRY.sel[t].has(k)))).size;
+  const all=$(`.retryAll[data-t="${t}"]`); all.style.display=shown.length?"":"none"; all.checked=n>0&&n===shown.length; all.indeterminate=n>0&&n<shown.length;
+  const b=$(`.retrySel[onclick*="${t}"]`); b.style.display=shown.length?"":"none"; b.disabled=!n; b.textContent=n?`↻ Retry selected (${n})`:"↻ Retry selected";
+  if(t==="live"){ const f=failedKeys().length; $("#selFailed").style.display=f?"":"none"; $("#selFailed").textContent=`Select FAILED (${f})`; } }
+function retrySelected(t){ const items=[...RETRY.sel[t]].map(k=>{ const c=k.lastIndexOf("|"); return {exec_id:k.slice(0,c),index:+k.slice(c+1)}; });
+  RETRY.sel[t].clear(); if(items.length) retryMany(items); }
+async function retryMany(items){
+  items=items.filter(x=>!RETRY.jobs[rkey(x.exec_id,x.index)]); if(!items.length) return;
+  const redraw=()=>{ renderLive(); renderRecords(); }, key=x=>rkey(x.exec_id,x.index), res={PASS:0,MISMATCH:0,REVIEW:0,failed:0,stopped:0,left:0};
+  items.forEach(x=>RETRY.jobs[key(x)]="queued"); redraw();
+  try{
+    const r=await api("/api/pis/retry","POST",items.length>1?{items}:items[0]), jobs=(r.jobs||[r.job]).map(j=>({id:j.job_id,exec_id:j.retry_of.exec_id,index:j.retry_of.index}));
+    items.filter(x=>!jobs.some(j=>key(j)===key(x))).forEach(x=>delete RETRY.jobs[key(x)]);
+    toast(`${jobs.length} ${jobs.length>1?"retries":"retry"} queued. Keep the PI Register open in the ERP.`+((r.skipped||[]).length?` ${r.skipped.length} skipped: ${r.skipped[0]}`:""));
+    let left=jobs, ran=new Set();
+    while(left.length){ await new Promise(x=>setTimeout(x,300)); let s; try{ s=await api("/api/worker/status"); }catch(_){ continue; }
+      if(!s) return;
+      for(const j of [...left]){
+        const on=s.running&&s.running.job_id===j.id;
+        if(on&&RETRY.jobs[key(j)]!=="running"){ RETRY.jobs[key(j)]="running"; ran.add(j.id); openStreamFor(j.exec_id); LIVE.open.add(j.index); redraw(); }
+        if(on||(s.queue||[]).some(q=>q.job_id===j.id)) continue;
+        left=left.filter(x=>x!==j); delete RETRY.jobs[key(j)];
+        const m=(await api("/api/executions/"+encodeURIComponent(j.exec_id)+"?since=999999999")).meta, p=m.pis[j.index];
+        const out={matched:"PASS",mismatched:"MISMATCH",review:"REVIEW",stopped:"stopped"}[p.status]||"failed"; res[ran.has(j.id)||out!=="failed"?out:"left"]++;
+        if(STREAM.meta&&STREAM.meta.exec_id===j.exec_id) STREAM.meta=m;
+        if(jobs.length===1) toast(p.pi_number+": "+({failed:"retry failed",stopped:"retry stopped"}[out]||out)+(out==="PASS"?"":". "+(p.short_remark||p.no_remark||p.remark||"")));
+        redraw(); loadDashboard(); checkReport(); } }
+    if(jobs.length>1) toast(`Retry finished: ${res.PASS} PASS, ${res.MISMATCH} MISMATCH, ${res.REVIEW?res.REVIEW+" for manual review, ":""}${res.failed} failed`+(res.stopped?`, ${res.stopped} stopped`:"")+(res.left?`, ${res.left} not started`:""));
+  }catch(e){ toast(e.message); }
+  items.forEach(x=>delete RETRY.jobs[key(x)]); redraw(); loadDashboard();
+}
+function attempts(p){
+  if(!(p.history||[]).length) return "";
+  const e=encodeURIComponent(STREAM.meta.exec_id), i=STREAM.meta.pis.indexOf(p);
+  return `<div class="scroll" style="margin-top:14px"><table><thead><tr><th>Earlier attempts</th><th>Result</th><th>Reason</th><th></th></tr></thead><tbody>`+
+    p.history.map((h,n)=>`<tr><td style="white-space:nowrap">${n?"Retry "+n:"Original"} · ${when(h.finished||h.started)}</td><td>${tag(...(FINAL[h.status]||["waiting",esc(h.status)]))}</td><td class="mini">${esc(h.remark||"")}</td><td class="num">${h.report?`<a class="link" target="_blank" href="/api/executions/${e}/pi/${i}/report?attempt=${n}">View report</a>`:""}</td></tr>`).join("")+"</tbody></table></div>";
+}
+function togglePiRow(i){ LIVE.open.has(i)?LIVE.open.delete(i):LIVE.open.add(i); renderLive(); const b=$(`#livePis [data-i="${i}"] .caret`); if(b) b.focus(); }
+function renderLive(){
+  const m=STREAM.meta; if(!m) return; const c=m.counts||{}, pis=m.pis||[], cur=pis.find(p=>p.status==="processing"), tracked=pis.some(p=>p.stages);
+  $("#liveHead").innerHTML=`Run <span class="mono">${esc(m.exec_id||'')}</span> · ${esc(m.mode||'')}${m.simulate?" re-check of saved files":""} · <b>${esc(m.state||'')}</b>`;
+  $("#liveCards").innerHTML=liveStats({...c,tracked,stages:tracked||!pis.length?c.stages:null,processing:cur?cur.pi_number:null});
+  updateLoader(c, m.state, cur&&cur.pi_number, pis);
+  $("#livePis").innerHTML=pis.map((p,i)=>{
+    const open=LIVE.open.has(i), pct=piProgress(p), f=FINAL[p.status]||["waiting",esc(p.status)], [sr,srNo]=fixOf(p,i), none=`<span class="mini">Not recorded</span>`;
+    const copy=sr&&p.status==="mismatched"?`<button class="ghost" style="padding:5px 10px;font-size:12px" title="${escAttr(sr)}" data-remark="${escAttr(sr)}" onclick="event.stopPropagation();copyRemark(this)">Copy remark</button>${p.scan?`<div class="mini" style="white-space:normal;max-width:190px;margin-top:4px">${p.scan_proven?"Scanned PI: difference confirmed in several readings":"Scanned PI: check the document before sending back"}</div>`:""}`
+      :p.status==="mismatched"&&srNo?`<div class="mini actwhy" title="${escAttr(srNo)}">${ACT.data&&(ACT.data.plan||[]).some(x=>x.index===i&&x.reason===srNo)?"No remark":"No remark: "+esc(srNo)}</div>`
+      :"", proof=p.evidence_dir&&["mismatched","review"].includes(p.status)?`<div style="margin-top:4px"><a class="link" target="_blank" onclick="event.stopPropagation()" href="/api/executions/${encodeURIComponent(m.exec_id)}/pi/${i}/evidence">Source evidence</a>${p.scan_dir?` · <a class="link" target="_blank" onclick="event.stopPropagation()" href="/api/executions/${encodeURIComponent(m.exec_id)}/pi/${i}/scan">Scan</a>`:""}</div>`:"";
+    return `<tr class="pirow ${p.status==="processing"?"cur":""}" data-i="${i}" onclick="togglePiRow(${i})"><td onclick="event.stopPropagation()">${selBox("live",canRetry(p),m.exec_id,i,p.pi_number)}</td><td><button class="caret" aria-expanded="${open}" onclick="event.stopPropagation();togglePiRow(${i})">${open?"▾":"▸"} ${esc(p.pi_number)}</button>
+      <div class="mbar" role="progressbar" aria-label="Progress of ${escAttr(p.pi_number)}" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div></td>`+
+      (p.stages?`<td>${docTag(p,"preview")}</td><td>${docTag(p,"attachment")}</td><td>${readTag(p)}</td><td>${crossTag(p)}</td>`:`<td>${none}</td><td>${none}</td><td>${none}</td><td>${none}</td>`)+
+      `<td>${tag(...f)}${(p.history||[]).length?` <span class="mini">after ${p.history.length} retr${p.history.length>1?"ies":"y"}</span>`:""}</td><td onclick="event.stopPropagation()">${actionCell(p,i)}</td><td style="white-space:nowrap">${canRetry(p)||RETRY.jobs[rkey(m.exec_id,i)]?retryBtn(m.exec_id,i,p.pi_number)+" ":""}${copy}${proof}</td></tr>`+(open?`<tr><td colspan="9"><div class="xbox">${timeline(p)}</div></td></tr>`:""); }).join("")
+    ||`<tr><td colspan="9" class="mini" style="padding:12px">No PIs yet.</td></tr>`;
+  syncSel("live");
+  tickSince(); if(!ACT.data||ACT.data.exec_id!==m.exec_id){ if(ACT.want!==m.exec_id){ ACT.want=m.exec_id; loadActions(); } }
+}
+function updateLiveControls(){ const st=STREAM.meta&&STREAM.meta.state, run=(st==="running"), pau=(st==="paused");
+  $("#pauseBtn").style.display=run?"":"none"; $("#resumeBtn").style.display=pau?"":"none"; $("#stopBtn").style.display=(run||pau)?"":"none"; }
+async function loadLive(){ loadActions(); if(!STREAM.es&&!STREAM.meta) openActiveWhenReady(); if(STREAM.meta){ renderLive(); updateLiveControls(); } }
+async function jobControl(cmd){ const ids=["#pauseBtn","#resumeBtn","#stopBtn"], b=$({pause:ids[0],resume:ids[1],stop:ids[2]}[cmd]), was=b.textContent;
+  ids.forEach(i=>$(i).disabled=true); b.textContent={pause:"Pausing…",resume:"Resuming…",stop:"Stopping…"}[cmd];
+  try{ const r=await api("/api/jobs/control","POST",{command:cmd});
+    if(STREAM.meta&&r.state){ STREAM.meta.state=r.state; renderLive(); }
+    toast(cmd==="pause"?(r.state==="paused"?"Paused":"Pause takes effect in a moment"):cmd==="resume"?(r.state==="paused"?"Checking the ERP session before going on":"Resumed"):r.state==="running"?"Stopping after the current step":"Stopped");
+  }catch(e){ toast(e.message); }
+  b.textContent=was; ids.forEach(i=>$(i).disabled=false); updateLiveControls(); }
+
+// The remark for the merchant and, when there is none, the reason: always what the server gives for this PI, so
+// Per-PI Status, Copy remark and Execute PI Actions show the same words. A PI that has only just finished is not in
+// the plan yet; its own remark comes from the same generator.
+function fixOf(p,i){
+  if(p.status!=="mismatched") return ["",""];
+  const d=ACT.data, r=d&&STREAM.meta&&d.exec_id===STREAM.meta.exec_id?(d.plan||[]).find(x=>x.index===i&&x.status===p.status&&x.finished===p.finished):null;
+  if(r) return [r.fix,r.no_fix];
+  return STREAM.meta&&["running","paused","stopping"].includes(STREAM.meta.state)?[p.short_remark||"",p.no_remark||""]:["","Comparing the documents once more…"]; }
+// ----- bulk PI actions in the ERP: select, look at the summary, confirm; nothing happens before that -----
+const ACT={data:null,exec:"",sel:new Set(),sum:null,why:{},on:new Set(),task:new Map(),text:new Map()};
+const ACT_RES={confirmed:["waiting","Waiting"],saving:["active","Saving"],done:["done","Done"],refused:["mismatch","Not done"],failed:["failed","Failed"],unconfirmed:["failed","Check in ERP"],stopped:["skipped","Not done"]};
+const CHECKED={matched:["done","PASS"],mismatched:["mismatch","MISMATCH"],review:["review","MANUAL REVIEW"]};
+const eligible=()=>((ACT.data||{}).plan||[]).filter(r=>r.action&&!ACT.why[r.index]);     // why: left out by the second look
+const nAct=(rows,a)=>rows.filter(r=>r.action===a).length;
+const passSend=(p,s,zero)=>[p&&`${p} to pass`,s&&`${s} to send back`].filter(Boolean).join(", ")||zero;
+async function loadActions(){
+  const id=STREAM.meta?STREAM.meta.exec_id:""; let d;
+  try{ d=await api("/api/actions?exec_id="+encodeURIComponent(id)); }catch(e){ $("#actNote").textContent="Could not load: "+e.message; return; }
+  if(!d) return; ACT.data=d; if(ACT.exec!==id){ ACT.exec=id; ACT.sel.clear(); ACT.why={}; }
+  const ok=new Set(eligible().map(r=>r.index)); ACT.sel=new Set([...ACT.sel].filter(i=>ok.has(i)));
+  $("#actSwitch").setAttribute("aria-checked",d.enabled); $("#actState").textContent=d.enabled?"ON":"OFF";
+  $("#actNote").textContent=d.enabled?"Right after each check, PASS becomes PI Verified By Team ERP without remarks and MISMATCH becomes PI Send Back To Merchant with its own remark. Uncertain PIs are left to you. An action that fails is tried once more at the end. PIs checked while this was OFF are only acted on when you confirm them here."
+    :"While OFF, PIs are only checked and nothing is changed in the ERP. Execute PI Actions shows a summary to confirm.";
+  $("#procNote").textContent=d.enabled?"Automated PI actions are ON: each PI is passed or sent back right after its check.":"";
+  drawBatch(); drawSelection(); if(STREAM.meta&&STREAM.meta.exec_id===d.exec_id) renderLive();
+  $("#actLog").innerHTML=d.log.map(e=>e.action==="switch"?`<tr><td class="mini" style="white-space:nowrap">${when(e.ts)}</td><td colspan="5" class="mini">${esc(e.message)}${e.by?" by "+esc(e.by):""}</td></tr>`
+    :`<tr><td class="mini" style="white-space:nowrap" title="${escAttr(e.ts)}">${when(e.ts)}</td><td class="mono">${esc(e.pi_number)}</td><td>${tag(...(CHECKED[e.status]||["waiting",esc(e.status)]))}</td><td>${esc(e.task)}${e.by_hand||e.auto||e.retry||e.again?`<div class="mini" style="margin-top:3px">${[e.by_hand?"Chosen by "+esc(e.by||"the user"):e.auto?"Automatic":"",e.retry?"second try":e.again?"retried by "+esc(e.by||"the user"):""].filter(Boolean).join(", ")}</div>`:""}</td><td class="act-remark">${esc(e.remark||"None")}</td><td>${tag(...(ACT_RES[e.result]||["waiting",esc(e.result)]))}<div class="mini" style="margin-top:3px">${esc(e.message||"")}</div></td></tr>`).join("")
+    ||`<tr><td colspan="6">${emptyBox("No ERP actions yet","PIs you pass or send back from this panel are listed here.")}</td></tr>`;
+}
+function drawSelection(){
+  const d=ACT.data||{}, all=eligible(), sel=all.filter(r=>ACT.sel.has(r.index)), busy=d.running, b=$("#actExec"), box=$("#actAllRows");
+  $("#actBar").style.display=d.exec_id?"":"none"; box.disabled=!all.length||busy; box.checked=all.length>0&&sel.length===all.length; box.indeterminate=sel.length>0&&sel.length<all.length;
+  $("#actAllLabel").textContent=`Select all eligible PIs (${all.length})`;
+  $("#actCount").textContent=busy?"Available when the run has finished.":!all.length?"The check leaves every PI of this run to you. The reason is shown at each PI.":sel.length?`Selected: ${passSend(nAct(sel,"pass"),nAct(sel,"send_back"))}`:"Tick PIs in the ERP action column.";
+  b.disabled=busy||!possible().length; b.textContent=sel.length?`Execute PI Actions (${sel.length})`:"Execute PI Actions"; }
+function pickAction(i,on){ ACT.sel[on?"add":"delete"](i); drawSelection(); }
+function selAllActions(on){ ACT.sel=new Set(on?eligible().map(r=>r.index):[]); drawSelection(); renderLive(); }
+// The ERP action column: what can be done with the PI, or what has been done.
+function actionCell(p,i){
+  const d=ACT.data; if(!d||d.exec_id!==STREAM.meta.exec_id) return ""; const r=(d.plan||[]).find(x=>x.index===i), last=p.erp_action, now=STREAM.meta.acting;
+  if(now&&now.pi_number===p.pi_number) return tag("active","Working");
+  if(d.batch&&d.batch.waiting){ const w=d.batch.items.find(x=>x.index===i); if(w&&w.result==="confirmed") return tag("waiting","Waiting"); }
+  const done=last?`${tag(...(ACT_RES[last.result]||["waiting",esc(last.result)]))}<div class="mini actwhy" style="margin-top:3px">${last.action==="pass"?"Pass":"Send back"}: ${esc(last.message||"")}</div>`:"";
+  const again=r&&r.retry&&!d.running?`<button class="ghost" style="padding:4px 10px;font-size:12px;margin-top:4px" title="${last&&last.result==="unconfirmed"?"First asks the PI Register whether the PI is still waiting":"Try the same action once more"}" onclick="retryAction(${i},this)">↻ Retry action</button>`:"";
+  if(!r||last&&["done","unconfirmed"].includes(last.result)) return done+again;
+  if(again) return done+again+(r.by_hand&&r.action!=="send_back"?`<div><button class="link" style="margin-top:3px" onclick="openActions(${i})">Send back…</button></div>`:"");
+  const own=r.by_hand&&!d.running?`<button class="link" style="margin-top:3px" onclick="openActions(${i})">Send back…</button>`:"";
+  if(ACT.why[i]) return (done||`<div class="mini actwhy">${esc(ACT.why[i])}</div>`)+own;
+  if(!r.action) return (done||(["pending","processing"].includes(p.status)?"":`<div class="mini actwhy">${esc(r.reason)}</div>`))+own;
+  return `<label class="actpick"><input type="checkbox" ${ACT.sel.has(i)?"checked":""} ${d.running?"disabled":""} aria-label="${r.action==="pass"?"Pass":"Send back"} ${escAttr(p.pi_number)}" onclick="pickAction(${i},this.checked)"> ${r.action==="pass"?"Pass":"Send back"}</label>${done?`<div style="margin-top:4px">${done}</div>`:""}`; }
+async function retryAction(i,b){ if(!ACT.data.enabled) return toast("Automated PI actions are OFF. Switch them ON first."); b.disabled=true; b.textContent="Queued";
+  try{ const exec=ACT.exec, r=await api("/api/actions/retry","POST",{exec_id:exec,index:i}); toast("Retry queued. Keep the PI Register open in the ERP."); loadActions(); await followJob(r.job.job_id,exec); }catch(e){ toast(e.message); }
+  loadActions(); }
+// Shows a queued job live as soon as the worker has started it.
+async function followJob(id,exec){
+  for(let i=0,gone=0;i<400&&gone<5;i++){ const s=await api("/api/worker/status"), on=s.running&&s.running.job_id===id;
+    if(on&&s.running.exec_id){ openStreamFor(exec); return; }
+    gone=(s.queue||[]).some(q=>q.job_id===id)||on?0:gone+1; await new Promise(x=>setTimeout(x,300)); } }
+function drawBatch(){
+  const b=(ACT.data||{}).batch, el=$("#actBatch"); if(!b||!b.total){ el.innerHTML=""; return; }
+  const end=b.total-b.waiting, live=b.waiting>0, m=STREAM.meta||{}, t=(n,l,c)=>`<div class="stat"><div class="n">${n}</div><div class="l">${c?`<span class="dot ${c}"></span>`:""}${l}</div></div>`;
+  el.innerHTML=`<div style="margin-top:14px"><div class="ptitle" style="margin-bottom:8px"><b>${b.auto?"Automatic ERP actions: "+b.total:(live?"Executing":"Last batch")+`: ${end} of ${b.total}`}</b><span class="mini">${live?(m.acting?esc(m.acting.pi_number)+" · "+esc(m.message||""):"Waiting for the worker"):`${b.passed} passed, ${b.sent_back} sent back`}</span><span style="flex:1"></span><button class="link" onclick="viewExecLogs('${escAttr(ACT.data.exec_id)}')">Execution log</button></div>
+    <div class="bar" role="progressbar" aria-label="Batch progress" aria-valuemin="0" aria-valuemax="${b.total}" aria-valuenow="${end}" style="margin:0 0 10px"><i style="width:${end/b.total*100}%"></i></div>
+    <div class="stats">${t(b.done,"Done","g")+t(b.not_done,"Not done","a")+t(b.check,"Check in ERP","r")+t(b.waiting,"Waiting")}</div></div>`; }
+function switchActions(on=!(ACT.data||{}).enabled){ on?$("#onDlg").showModal():setActions(false); }
+async function setActions(on){ const b=$("#actSwitch"); b.disabled=$("#actOn").disabled=true;
+  try{ await api("/api/actions/switch","POST",{enabled:on}); toast("Automated PI actions "+(on?"ON":"OFF")); }catch(e){ toast(e.message); }
+  await loadActions(); b.disabled=$("#actOn").disabled=false; if($("#actDlg").open&&ACT.sum) drawActions(); }
+// The summary lists every PI of the run that can be passed or sent back, ticked or not. The server looks at the
+// saved documents once more before it is shown. hand: a PI for which the user has just chosen Send back.
+const possible=()=>((ACT.data||{}).plan||[]).filter(r=>r.action||r.by_hand);
+async function openActions(hand){
+  const indexes=possible().map(r=>r.index), dlg=$("#actDlg"); if(!indexes.length) return;
+  ACT.sum=null; $("#actLead").textContent=`Cross-checking the saved documents of ${indexes.length} PI${indexes.length>1?"s":""} once more…`;
+  ["#actSum","#actManual","#actRows"].forEach(x=>$(x).innerHTML=""); $("#actTbl").style.display=$("#actWarn").style.display=$("#actOff").style.display="none"; $("#actGo").disabled=true; $("#actGo").textContent="Please wait"; if(!dlg.open) dlg.showModal();
+  try{
+    const sum=await api("/api/actions/summary","POST",{exec_id:ACT.exec,indexes}), rank=r=>r.action==="pass"?2:r.action?0:1;
+    sum.rows.sort((a,b)=>rank(a)-rank(b)||a.index-b.index); ACT.on=new Set(); ACT.task=new Map(); ACT.text=new Map();
+    for(const r of sum.rows){
+      if(r.action?ACT.sel.has(r.index):r.index===hand) ACT.on.add(r.index);
+      if(r.index===hand) ACT.on.add(r.index);
+      ACT.task.set(r.index,r.index===hand?"send_back":r.action||"send_back"); ACT.text.set(r.index,r.fix);
+      if(!r.action){ ACT.why[r.index]=r.reason; ACT.sel.delete(r.index); } }
+    ACT.sum=sum; drawActions(); drawSelection(); renderLive();
+  }catch(e){ $("#actLead").textContent=e.message; $("#actGo").textContent="Not possible"; } }
+// A send back is the user's own decision unless it is exactly what the check says, remark included.
+const byHand=r=>ACT.task.get(r.index)==="send_back"&&!(r.action==="send_back"&&ACT.text.get(r.index)===r.remark);
+function drawActions(){
+  const rows=ACT.sum.rows, sure=rows.filter(r=>r.action), T=ACT.sum.tasks, never=ACT.data.plan.filter(r=>!r.action&&!r.by_hand);
+  $("#actLead").textContent=`Run ${ACT.sum.exec_id}. Only the ticked PIs are passed or sent back. The remark names each certain difference with its ERP and PI value, and can be changed.`;
+  $("#actTbl").style.display="";
+  $("#actRows").innerHTML=rows.map(r=>{ const i=r.index, back=ACT.task.get(i)==="send_back", n=escAttr(r.pi_number);
+    return `<tr><td><input type="checkbox" ${ACT.on.has(i)?"checked":""} aria-label="${n}" onclick="ACT.on[this.checked?'add':'delete'](${i});drawGo()"></td><td class="mono" style="white-space:nowrap">${esc(r.pi_number)}</td><td>${tag(...CHECKED[r.status])}${r.reason?`<div class="mini actwhy" style="margin-top:3px">${esc(r.reason)}</div>`:""}</td>
+      <td><select aria-label="ERP task for ${n}" onchange="chooseTask(${i},this.value)"><option value="pass" ${back?"":"selected"} ${r.action==="pass"?"":"disabled"}>${esc(T.pass)}${r.action==="pass"?"":" (only after PASS)"}</option><option value="send_back" ${back?"selected":""}>${esc(T.send_back)}</option></select><div class="mini" style="margin-top:3px" id="actBy${i}"></div></td>
+      <td class="act-remark">${back?`<textarea rows="2" maxlength="300" data-i="${i}" placeholder="${escAttr(r.fix?"Remark for the merchant (required)":"No certain difference to report. Write what must be corrected.")}" aria-label="Remark for ${n}" oninput="ACT.text.set(${i},this.value);drawGo()">${esc(ACT.text.get(i))}</textarea>`:"None"}</td></tr>`; }).join("");
+  $("#actManual").innerHTML=never.length?`<div class="sgroup" style="margin:16px 0 6px">Not possible from here (${never.length})</div><div class="scroll" style="max-height:18vh;overflow:auto"><table><tbody>${never.map(r=>`<tr><td class="mono" style="white-space:nowrap">${esc(r.pi_number)}</td><td class="mini">${esc(r.reason)}</td></tr>`).join("")}</tbody></table></div>`:"";
+  $("#actAll").disabled=!sure.length; drawGo(); }
+function drawGo(){                                      // everything that follows from the ticks, tasks and remarks
+  const rows=ACT.sum.rows, sure=rows.filter(r=>r.action), on=rows.filter(r=>ACT.on.has(r.index)), np=on.filter(r=>ACT.task.get(r.index)==="pass").length, ns=on.length-np, off=!ACT.data.enabled;
+  const t=(n,l,c)=>`<div class="stat"><div class="n">${n}</div><div class="l"><span class="dot ${c}"></span>${l}</div></div>`;
+  const blank=on.some(r=>ACT.task.get(r.index)==="send_back"&&ACT.text.get(r.index).replace(/[\s!-/:-@[-`{-~]/g,"").length<5), ticked=sure.filter(r=>ACT.on.has(r.index)).length;
+  $("#actSum").innerHTML=t(np,"Will be passed","g")+t(ns,"Will be sent back","a")+t(rows.length-on.length,"Left out","v");
+  rows.forEach(r=>{ $("#actBy"+r.index).textContent=!byHand(r)?"":!r.action&&!ACT.on.has(r.index)?"Tick to send back":"Your decision"+(r.action==="pass"?", the check says PASS":""); });
+  $("#actAll").checked=sure.length>0&&ticked===sure.length; $("#actAll").indeterminate=on.length>0&&ticked<sure.length;
+  $("#actWarn").style.display=on.length?"":"none"; $("#actOff").style.display=off&&on.length?"flex":"none"; $("#actGo").disabled=off||!on.length||blank;
+  $("#actGo").textContent=!on.length?"Nothing selected":blank?"Write the remark first":"Confirm: "+[np&&`pass ${np}`,ns&&`send back ${ns}`].filter(Boolean).join(", "); }
+function chooseTask(i,v){ ACT.task.set(i,v); ACT.on.add(i); drawActions(); const x=$(`#actRows textarea[data-i="${i}"]`); if(x) x.focus(); }
+function tickActions(on){ ACT.sum.rows.forEach(r=>{ if(!on) ACT.on.delete(r.index); else if(r.action) ACT.on.add(r.index); }); drawActions(); }   // never ticks a PI the check leaves to the user
+async function confirmActions(btn){
+  if(!ACT.sum) return; const exec=ACT.sum.exec_id, items=ACT.sum.rows.filter(r=>ACT.on.has(r.index)).map(r=>byHand(r)?{index:r.index,action:"send_back",remark:ACT.text.get(r.index),by_hand:true}:{index:r.index,action:r.action,remark:r.remark}); if(!items.length) return;
+  btn.disabled=true;
+  try{ const r=await api("/api/actions/confirm","POST",{exec_id:exec,items}); $("#actDlg").close(); ACT.sel.clear(); toast(`${r.count} PI action${r.count>1?"s":""} started`); loadActions(); await followJob(r.job.job_id,exec);
+  }catch(e){ $("#actLead").textContent=e.message; toast(e.message); }
+  btn.disabled=false; await loadActions(); }
+
+// ----- live logs -----
+function logFilters(){ return {q:($("#logSearch").value||"").toLowerCase(), lvl:$("#logLevel").value}; }
+function logMatch(e,f){ if(f.lvl&&e.level!==f.lvl)return false;
+  if(f.q){ const s=(e.message+" "+(e.pi||"")+" "+e.stage).toLowerCase(); if(!s.includes(f.q))return false; } return true; }
+function logRow(e){
+  const det=e.detail?`<span class="det">${esc(JSON.stringify(e.detail))}</span>`:"";
+  return `<span class="lg ${e.level}" onclick="this.classList.toggle('open')">`+
+    `<span class="tms">${esc((e.ts||'').replace('T',' '))}</span> <b>${esc(e.level)}</b> `+
+    `<span class="stg">${esc(e.stage)}</span> ${e.pi?('<span class="pin">'+esc(e.pi)+'</span> '):''}`+
+    `<span class="msg">${esc(e.message)}</span>${det}</span>`;
+}
+function renderLogs(){
+  const f=logFilters(), c=$("#logConsole");
+  c.innerHTML=LOG.events.filter(e=>logMatch(e,f)).map(logRow).join("");
+  $("#logFoot").textContent=`${LOG.events.length} event(s)`+(STREAM.execId?(" · "+STREAM.execId):" · live");
+  if(LOG.auto&&!LOG.paused) c.scrollTop=c.scrollHeight;
+}
+function appendLog(e){
+  $("#logFoot").textContent=`${LOG.events.length} event(s)`+(STREAM.execId?(" · "+STREAM.execId):" · live");
+  if(LOG.paused) return; const f=logFilters(); if(!logMatch(e,f)) return;
+  const c=$("#logConsole"); c.insertAdjacentHTML("beforeend",logRow(e)); if(LOG.auto) c.scrollTop=c.scrollHeight;
+}
+async function fillExecSelect(){ try{ const rows=await api("/api/executions");
+  $("#logExec").innerHTML='<option value="">Live (active run)</option>'+rows.map(r=>`<option value="${esc(r.exec_id)}">${esc(r.exec_id)} · ${esc(r.state)}</option>`).join(""); }catch(e){} }
+async function loadLogs(){ await fillExecSelect(); if(!STREAM.es) openActiveWhenReady(); else renderLogs(); }
+function exportLogs(fmt){
+  const id=STREAM.execId||(STREAM.meta&&STREAM.meta.exec_id)||$("#logExec").value;
+  if(!id) return toast("No execution selected");
+  window.open("/api/executions/"+encodeURIComponent(id)+(fmt==="pdf"?"/logs.html":"/logs."+fmt),"_blank");
+}
+
+// ----- execution history -----
+async function loadHistory(){ try{ const rows=await api("/api/executions");
+  $("#histRows").innerHTML=(rows.map(r=>`<tr class="histrow"><td class="mono">${esc(r.exec_id)}</td><td>${esc(r.mode||'')}</td>`+
+    `<td>${esc(r.state||'')}</td><td class="mini">${esc(r.started||'')}</td><td>${r.matched||0}</td><td>${r.mismatched||0}</td><td>${r.review||0}</td><td>${r.failed||0}</td>`+
+    `<td><button class="ghost" onclick="viewExecLogs('${esc(r.exec_id)}')">Logs</button> `+
+    `<button class="ghost" onclick="window.open('/api/executions/${esc(r.exec_id)}/report','_blank')">Report</button> `+
+    `<button class="ghost" onclick="rerunExec('${esc(r.exec_id)}')">Rerun</button></td></tr>`).join(""))
+    ||'<tr><td colspan="9" class="mini" style="padding:12px">No runs yet.</td></tr>'; }catch(e){} }
+function viewExecLogs(id){ gotoSection("logs"); setTimeout(()=>{ if($("#logExec")) $("#logExec").value=id; openStreamFor(id); },60); }
+async function rerunExec(id){ try{ const r=await api("/api/jobs/control","POST",{command:"rerun",exec_id:id});
+  toast("Rerun queued ("+r.detail+")"); gotoSection("pis"); openActiveWhenReady(); }catch(e){ toast(e.message); } }
+
+// Login-mode hint (both modes feed the same engine).
+const LOGIN_HINTS={
+  auto:"Automation signs in to the ERP, selects Ananta Companies, opens the PI Register and applies the Submitted-By filter itself.",
+  manual:"You sign in and open the filtered PI Register; the engine detects that ready state and starts from there — it never attempts another login."};
+function updateLoginHint(){ const el=$("#loginMode"), h=$("#loginModeHint"); if(el&&h) h.textContent=LOGIN_HINTS[el.value]||""; }
+if($("#loginMode")) $("#loginMode").addEventListener("change",updateLoginHint);
+updateLoginHint();
+
+// init
+loadStatus(); loadDashboard(); loadChecklist(); loadSuppliers(); loadRegister(); loadSettings();
+openActiveWhenReady();  // pick up a run in progress after a reload
+</script>
+</body></html>

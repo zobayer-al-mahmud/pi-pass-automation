@@ -1,0 +1,40 @@
+# Copy this file to config/settings.yaml and fill in your own ERP address, report URL and user.
+# settings.yaml holds internal addresses and is never committed.
+
+erp:
+  save_dir: logs/erp_capture
+  company: COMPANY NAME
+  url: http://ERP-HOST:8888/forms/frmservlet?config=ananta
+  browser_path: ''
+  users:
+  - ''
+  - ''
+  - ''
+  window_title: Pridesys Synergy ERP.*
+  # --- Background (click-free) capture ------------------------------------
+  # When true, the worker fetches the ERP "Preview" PDF for each selected PI over HTTP via the
+  # Oracle Reports servlet (no Forms window focus, no mouse) instead of driving the desktop.
+  # When true, use the click-free HTTP servlet path (needs report_url_template). Off = the desktop
+  # workflow below: open the ERP, auto-login, open the PI Register + filter, capture via Preview.
+  background: false
+  # Auto-login to the ERP when a session is needed (hardened: focus-guarded; aborts with no
+  # keystrokes if the Forms window isn't frontmost; skips login if already logged in and resumes).
+  auto_login: true
+  # The Oracle Reports Preview URL, captured ONCE from a live Preview (its Safari title IS the URL).
+  # Put the PI's P_PI_NO where {pi_id} is. Validated live during Phase E; left blank until then.
+  # Example shape (host-specific query string omitted here):
+  #   http://ERP-HOST:8888/reports/rwservlet?...&report=...GR_2351...&P_PI_NO={pi_id}&destype=cache
+  report_url_template: 'http://ERP-HOST:8888/reports/rwservlet?BMS&desformat=PDF&destype=cache&report=D:/BMS/Reports/GR/GR_2351&X_Emp_Id=EMPLOYEE-ID&X_Submenu_Id=GR_2351&X_company_no=0&X_currency_format=9,99,99,99,99,999.00&X_date_format=DD/MM/RR&X_time_format=HH24:MI&X_ROUND=2&P_PI_NO={pi_id}'
+  # Optional: direct supplier-attachment URL, same {pi_id} substitution, if the ERP exposes one.
+  attachment_url_template: ''
+  # Grid-list strategy used to populate the selection table / drive 'Process selected':
+  #   snapshot (process the imported-Excel / last-fetched list — the chosen path) |
+  #   export (native Excel >> — live) | auto | jab | ocr | fixture | captured
+  grid_strategy: snapshot
+run:
+  dry_run: true
+  # desktop = 'Process selected' drives the live ERP (auto-login -> PI Register -> capture selected).
+  # fixture = offline demo over sample data. Switch to fixture to test the panel without a live ERP.
+  erp_driver: fixture
+  fixtures_dir: data/fixtures
+  submitted_by: ''

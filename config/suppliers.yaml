@@ -1,0 +1,11 @@
+# Supplier profiles — detected by a regex 'match' against the attachment text (case-insensitive).
+# rate_basis = how many units the supplier quotes the rate per (per pc=1, per 100=100, per 1000=1000,
+# per cone=1). The engine normalizes every rate to per-single-unit before comparing.
+# Add a supplier by appending a row; the panel edits this file.
+profiles:
+  - {match: "COATS",    name: "Coats Bangladesh Ltd.",             rate_basis: 1}
+  - {match: "YKK",      name: "YKK Bangladesh Pte Ltd",            rate_basis: 100}
+  - {match: "MAHEEN",   name: "Maheen Dizayn Etiket (BD) Ltd.",    rate_basis: 1000}
+  - {match: "ABEDIN",   name: "Abedin Equipment Limited",          rate_basis: 1}
+  - {match: "UNIGLORY", name: "Uniglory Packaging Industries Ltd.", rate_basis: 1}
+  - {match: "PRYM",     name: "Prym Fashion Asia Pacific Limited",  rate_basis: 1}
