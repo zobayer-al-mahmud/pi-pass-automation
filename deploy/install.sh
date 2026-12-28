@@ -1,17 +1,15 @@
 #!/bin/bash
-# Publishes the panel on the LAN over HTTP, port 80. Run on the server:
-#   sudo bash install.sh <this server's address> [address of the application that already uses port 80]
-# Adds one nginx site. No existing file is changed and no firewall rule is needed (port 80 is open already).
-# The other application is asked before and after; when its answer changes, everything is undone.
+# Publishes the panel on the LAN over HTTP on a port of its own. Run on the server: sudo bash install.sh [port]
+# Writes one nginx site (an earlier version of it is replaced) and opens that port for private networks only.
+# The other applications are not changed. When nginx refuses the settings, everything is undone.
 set -euo pipefail
-HOST=${1:?"Usage: sudo bash install.sh <address> [127.0.0.1:4000]"}; OTHER=${2:-127.0.0.1:4000}
-[[ $HOST =~ ^[A-Za-z0-9.-]+$ && $OTHER =~ ^[A-Za-z0-9.-]+:[0-9]+$ ]] || { echo "That is not an address."; exit 1; }
+PORT=${1:-8750}
+[[ $PORT =~ ^[0-9]+$ && $PORT -ge 1024 && $PORT -le 65535 ]] || { echo "That is not a port from 1024 to 65535."; exit 1; }
 [ "$(id -u)" = 0 ] || { echo "Run with sudo."; exit 1; }
 HERE=$(cd "$(dirname "$0")" && pwd); SITE=/etc/nginx/sites-available/piauto; LINK=/etc/nginx/sites-enabled/piauto
-ask() { for p in /health /config /socket.io/ /no-such-page; do curl -s -o /dev/null -m 10 -w "$p %{http_code};" -H "Host: $HOST" "http://127.0.0.1$p" || true; done; }
+if ! grep -qs "listen $PORT;" "$SITE" && ss -ltnH | awk '{print $4}' | grep -qE ":$PORT$"; then echo "Port $PORT is in use."; exit 1; fi
 
 nginx -t -q || { echo "The nginx settings already have an error. Nothing was changed."; exit 1; }
-BEFORE=$(ask); echo "other application before: $BEFORE"
 BACKUP=/var/backups/piauto; mkdir -p "$BACKUP"; chmod 700 "$BACKUP"
 SAVED="$BACKUP/nginx-$(date +%Y%m%d-%H%M%S).tar.gz"; tar -czf "$SAVED" -C /etc nginx; echo "nginx settings saved in $SAVED"
 OLD=$(mktemp); HAD=0; if [ -e "$SITE" ]; then cp "$SITE" "$OLD"; HAD=1; fi
@@ -22,13 +20,13 @@ undo() {
 }
 install -d -m 755 /var/www/piauto
 install -m 644 "$HERE/piauto-offline.html" "$HERE/piauto-offline.json" /var/www/piauto/
-sed -e "s#__HOST__#$HOST#g" -e "s#__OTHER__#$OTHER#g" "$HERE/nginx-piauto.conf" > "$SITE"; chmod 644 "$SITE"
+sed -e "s#__PORT__#$PORT#g" "$HERE/nginx-piauto.conf" > "$SITE"; chmod 644 "$SITE"
 ln -sfn "$SITE" "$LINK"
 nginx -t || undo "nginx refuses the settings"
 systemctl reload nginx || undo "nginx could not be reloaded"
+if ufw status | grep -q "^Status: active"; then
+  for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do ufw allow from $net to any port "$PORT" proto tcp comment piauto; done
+fi
 sleep 2
-AFTER=$(ask); echo "other application after:  $AFTER"
-[ "$BEFORE" = "$AFTER" ] || undo "the other application answers differently"
-echo "nginx starts with the server: $(systemctl is-enabled nginx)"
-curl -s -o /dev/null -m 15 -H "Host: $HOST" -w "the panel answers with %{http_code} (200 = connected to the PC, 503 = PC not connected yet)\n" http://127.0.0.1/login
-echo "INSTALLED: http://$HOST"
+curl -s -o /dev/null -m 15 -w "the panel answers on port $PORT with %{http_code} (200 = connected to the PC, 503 = PC not connected yet)\n" "http://127.0.0.1:$PORT/login"
+echo "INSTALLED on port $PORT"
