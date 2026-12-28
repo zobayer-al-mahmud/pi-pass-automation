@@ -17,7 +17,7 @@ if not os.path.exists(os.path.join(HERE, "real_pairs", "truth.json")):
             with open(os.path.join(HERE, _f), encoding="utf-8") as _h:
                 _text = _h.read()
                 if any(w in _text for w in ("real_pairs", "real_formats", "poor_scans", "test_actions import", "register.json",
-                                                "\"screens\"", "fixtures\"", "FixtureERPDriver")):
+                                                "\"screens\"", "demo_data", "FixtureERPDriver")):
                     collect_ignore.append(_f)
 
 

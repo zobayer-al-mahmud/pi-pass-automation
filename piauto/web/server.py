@@ -659,7 +659,7 @@ def api_pis_import():
         return jsonify({"error": "No file uploaded."}), 400
     if not f.filename.lower().endswith((".xlsx", ".xlsm")):
         return jsonify({"error": "Please upload an .xlsx file exported from the PI Register."}), 400
-    dest = os.path.join(cs.ROOT, "logs", "erp_capture", "pi_register_upload.xlsx")
+    dest = os.path.join(CAP_DIR, "pi_register_upload.xlsx")
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     try:
         f.save(dest)

@@ -23,6 +23,7 @@ tests/real_formats/
 tests/poor_scans/
 tests/screens/
 tests/erp_titles/
+tests/demo_data/
 
 # Internal notes
 MEMORY.md
@@ -30,4 +31,6 @@ context.md
 PLAN.md
 .claude/
 scratch_*.py
+demo_report.html
+demo_run.jsonl
 err.txt

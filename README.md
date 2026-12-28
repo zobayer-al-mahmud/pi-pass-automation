@@ -16,7 +16,7 @@ with a short remark — once every 24 hours, no human input, one observer reads 
 | `piauto/erp/fixture_driver.py` | Demo/test ERP source (JSON fixtures) | ✅ |
 | `piauto/erp/desktop_driver.py` | Drives the live Java ERP client | 🧩 **scaffold — complete on the ERP host** |
 | `config/checklist.yaml` | Mandatory criteria, the 9/13-field checklist + tolerances (edit without touching code) | ✅ |
-| `data/fixtures/` | The 5 real sample attachments + digitized ERP values | ✅ |
+| `tests/demo_data/` | 5 sample attachments + digitized ERP values, for the tests only (never committed) | ✅ |
 | `tests/` | Unit + end-to-end tests (`python -m pytest tests -q`) | ✅ |
 
 ### Pass criteria (revised Dec-2026)
@@ -95,11 +95,11 @@ pip install -r requirements.txt
 Run the bot over the bundled samples (dry-run — decides + logs + report, no ERP writes):
 
 ```powershell
-python -m piauto run --fixtures data/fixtures --report logs/report.html
+python -m piauto run --fixtures tests/demo_data --report demo_report.html --log demo_run.jsonl
 ```
 
 Expected: **4 PASS, 1 SENT BACK** (`2400116919` has an extra USD 5.00 charge keyed in the ERP).
-Open `logs/report.html` for the observer view; `logs/run.jsonl` is the machine log.
+Open `demo_report.html` for the observer view; `demo_run.jsonl` is the machine log. Never write them into `logs/`: that is the live record.
 
 Check one attachment against one ERP record:
 

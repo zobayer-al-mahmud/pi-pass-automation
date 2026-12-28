@@ -7,7 +7,7 @@ from piauto.erp.fixture_driver import FixtureERPDriver
 from piauto.runner import run_once
 from piauto.runlog import RunLog
 
-FIX = os.path.join(os.path.dirname(__file__), "..", "data", "fixtures")
+FIX = os.path.join(os.path.dirname(__file__), "demo_data")
 
 
 def test_demo_outcomes(tmp_path):

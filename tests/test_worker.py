@@ -10,9 +10,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from piauto import worker, execlog
 
 FIX_ATT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                       "data", "fixtures", "attachments", "2400116918.PDF")
+                       "tests", "demo_data", "attachments", "2400116918.PDF")
 FIX_ATT2 = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                        "data", "fixtures", "attachments", "maheen_PI-027935.pdf")
+                        "tests", "demo_data", "attachments", "maheen_PI-027935.pdf")
 
 
 @pytest.fixture

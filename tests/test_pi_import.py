@@ -66,6 +66,8 @@ def test_cache_roundtrip_and_snapshot_strategy(tmp_path, monkeypatch):
 @pytest.fixture
 def client(monkeypatch, tmp_path):
     monkeypatch.setattr(grid, "PI_LIST_CACHE", str(tmp_path / "pi_list.json"))
+    from piauto.web import server
+    monkeypatch.setattr(server, "CAP_DIR", str(tmp_path / "erp_capture"))      # never the live file
     from piauto.web.server import app
     app.config.update(TESTING=True)
     c = app.test_client()

@@ -9,7 +9,7 @@ from piauto import execlog
 from piauto import livecheck
 
 FIX_ATT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                       "data", "fixtures", "attachments", "2400116918.PDF")
+                       "tests", "demo_data", "attachments", "2400116918.PDF")
 
 
 def test_emit_appends_real_events_and_counts(tmp_path):

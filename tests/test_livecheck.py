@@ -5,7 +5,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from piauto import livecheck
 
 FIX_ATT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                       "data", "fixtures", "attachments", "2400116918.PDF")
+                       "tests", "demo_data", "attachments", "2400116918.PDF")
 
 
 def test_list_missing_attachments_reports_unpaired_erp(tmp_path):
