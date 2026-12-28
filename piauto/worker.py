@@ -921,6 +921,7 @@ def _process_pi_live(item, settings, cap_dir, cfg, log):
             log, label, failures[-1] if failures else "The ERP Preview could not be saved: it did not open",
             mark_processing=True,
             extra={"capture_failed": True})
+    _store_documents(log, label, pair)
     try:
         r, rec = check_pair(pair["erp_pdf"], pair.get("att_pdf"), cfg, log, run_id=log.exec_id,
                             expected_pi=item.get("pi_number"))
@@ -929,6 +930,27 @@ def _process_pi_live(item, settings, cap_dir, cfg, log):
                                 "re-check this PI", extra={"verify_crashed": True})
     _write_pi_report(log, r)
     return r, rec
+
+
+def _store_documents(log, pi_number, pair) -> None:
+    """Keep both documents of the PI being checked. A problem here is reported and never changes the result."""
+    from . import filestore
+    row = log._cur
+    index = next((i for i, p in enumerate(log.meta["pis"]) if p is row), None)
+    if index is None:
+        return
+    kept = {}
+    for side, path in (("preview", pair.get("erp_pdf")), ("attachment", pair.get("att_pdf"))):
+        if not path:
+            continue
+        try:
+            kept[side] = filestore.store(pi_number, side, path, exec_id=log.exec_id, index=index,
+                                         attempt=len(row.get("history") or []) + 1)["name"]
+        except Exception as e:  # noqa: BLE001
+            log.warning("storage", f"The {side} could not be stored ({type(e).__name__}: {e})", pi=pi_number)
+    if kept:
+        log.pi_facts(documents=kept)
+        log.info("storage", "Stored: " + " and ".join(kept), pi=pi_number)
 
 
 def _process_pi_pair(erp_pdf, att_pdf, cfg, log):

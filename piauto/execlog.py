@@ -143,7 +143,7 @@ def retryable(p: dict) -> bool:
 _ATTEMPT_KEYS = ("status", "remark", "short_remark", "stages", "started", "finished", "seconds",
                  "attempt", "report", "checks", "mismatch_fields", "supplier", "pi_date", "amount",
                  "pi_type", "scan", "unclear", "erp_action", "scan_proven", "scan_dir", "doubt",
-                 "no_remark", "evidence_dir", "gaps")
+                 "no_remark", "evidence_dir", "gaps", "documents")
 
 
 def _close_open(meta: dict, reason: str) -> None:

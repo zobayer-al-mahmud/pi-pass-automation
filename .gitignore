@@ -15,6 +15,7 @@ config/service.yaml
 
 # Confidential: real PIs, ERP Previews, screenshots, run records, audits
 logs/
+storage/
 audit/
 data/
 docs/

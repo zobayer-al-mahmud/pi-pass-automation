@@ -166,7 +166,7 @@
   .actbar { margin:14px 0 0; padding-top:14px; border-top:1px solid var(--border); } .actbar label { margin:0; font-size:13px; color:var(--text); }
   #actDlg select { width:auto; min-width:0; max-width:205px; padding:6px 8px; font-size:13px; } #actDlg textarea { display:block; width:100%; min-width:230px; min-height:52px; max-height:120px; padding:6px 9px; font:inherit; font-size:12.5px; line-height:1.4; resize:vertical; field-sizing:content; }
   .actpick { display:inline-flex; align-items:center; gap:7px; font-size:12.5px; cursor:pointer; margin:0; color:var(--text); white-space:nowrap; }
-  .actwhy { white-space:normal; max-width:210px; } #actSum { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:14px; }
+  .actwhy { white-space:normal; max-width:210px; } #actSum { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin-top:14px; }
   details.adv { margin-top:16px; } details.adv summary { cursor:pointer; color:var(--muted); font-size:13px; padding:8px 0; }
   .logout.theme { background:none; border:0; text-align:left; font-weight:400; font-family:inherit; }
   .logout:hover { color:var(--text); }
@@ -389,7 +389,7 @@
     </div>
 
     <div class="panel">
-      <div class="ptitle"><b>ERP action log</b><span class="mini">Every pass and send back, and every change of the switch.</span><span style="flex:1"></span><a class="link" href="/api/actions/log.csv">⤓ CSV</a></div>
+      <div class="ptitle"><b>ERP action log</b><span class="mini">Every pass, send back and Manual Review by a user, and every change of the switch.</span><span style="flex:1"></span><a class="link" href="/api/actions/log.csv">⤓ CSV</a></div>
       <div class="tbl-wrap" style="max-height:44vh"><table><thead><tr><th>Time</th><th>PI Number</th><th>Check result</th><th>ERP task</th><th>Remarks</th><th>Execution result</th></tr></thead>
         <tbody id="actLog"></tbody></table></div>
     </div>
@@ -489,6 +489,7 @@
   <h3 id="actTitle">Execute PI Actions</h3>
   <div class="mini" id="actLead" role="status"></div>
   <div id="actSum"></div>
+  <div class="toolbar" id="revBar" style="display:none;margin:14px 0 0"><input id="revAll" maxlength="300" aria-label="Reason for all ticked PIs" placeholder="Reason for all ticked PIs" style="flex:1;min-width:200px"><button class="ghost" onclick="reviewTicked()">Set ticked to Manual Review</button></div>
   <div class="tbl-wrap" id="actTbl" style="max-height:46vh;margin-top:14px"><table><thead><tr><th style="width:28px"><input type="checkbox" id="actAll" aria-label="Select every PI with a clear result" onclick="tickActions(this.checked)"></th><th>PI Number</th><th>Check result</th><th>ERP task</th><th>Remarks</th></tr></thead><tbody id="actRows"></tbody></table></div>
   <div id="actManual"></div>
   <div class="mini" id="actWarn" style="margin-top:14px;color:var(--warn)">This changes the PIs in the ERP and cannot be undone from this panel. Keep the PI Register open with the submitted list, and leave the mouse and keyboard alone until it has finished.</div>
@@ -610,7 +611,7 @@ function renderRecords(){
   const rows=all.filter(r=>recMatch(r,REC.filter)&&(!q||(r.pi_number+" "+r.supplier).toLowerCase().includes(q)));
   const name=k=>(DASH.mismatches.find(m=>m.key===k)||{}).label||({discount_charge:"Discount / charge",additional_charges:"Charges add up",currency:"Currency",uom:"UOM",hs_code:"HS code",attachment:"Attachment missing or unreadable"}[k]||k);
   $("#recRows").innerHTML=rows.map(r=>`<tr><td>${selBox("rec",r.retryable,r.exec_id,r.index,r.pi_number)}</td><td class="mono">${esc(r.pi_number)}</td><td>${esc(r.supplier)}</td><td style="white-space:nowrap">${esc(r.pi_date)}</td><td class="num">${usd(r.amount)}</td><td>${vtag(r.verdict)}</td>
-    <td class="mini">${esc(["not_completed","manual_review"].includes(r.verdict)?r.remark:r.verdict==="passed"?"":r.mismatch_fields.map(name).join(", "))}</td><td class="mini" style="white-space:nowrap">${when(r.checked_at)}</td><td class="num" style="white-space:nowrap">${r.retryable||RETRY.jobs[rkey(r.exec_id,r.index)]?retryBtn(r.exec_id,r.index,r.pi_number)+" ":""}${reportLink(r)}</td></tr>`).join("")
+    <td class="mini">${esc(["not_completed","manual_review"].includes(r.verdict)?r.remark:r.verdict==="passed"?"":r.mismatch_fields.map(name).join(", "))}</td><td class="mini" style="white-space:nowrap">${when(r.checked_at)}</td><td class="num" style="white-space:nowrap">${r.retryable||RETRY.jobs[rkey(r.exec_id,r.index)]?retryBtn(r.exec_id,r.index,r.pi_number)+" ":""}${docLinks(r,r.exec_id,r.index,r.check).replace(/^ · /,"")}${r.documents?" · ":""}${reportLink(r)}</td></tr>`).join("")
     ||`<tr><td colspan="9">${emptyBox("No PI records here",q?"Nothing matches this search.":"Results appear after a validation run.")}</td></tr>`;
   syncSel("rec");
 }
@@ -989,6 +990,7 @@ function readTag(p){ const a=p.stages.preview_extracted.state,b=p.stages.attachm
   return a==="skipped"||b==="skipped"?tag("skipped",n+" of 2 read"):tag("waiting",n?n+" of 2 read":"Waiting"); }
 const crossTag=p=>{ const s=p.stages.crosscheck.state; return tag(s,{waiting:"Waiting",active:"Comparing",done:"Matched",mismatch:"Mismatch",review:"Not certain",failed:"Failed",skipped:"Not reached"}[s]); };
 const FINAL={pending:["waiting","Waiting"],processing:["active","Processing"],matched:["done","PASS"],mismatched:["mismatch","MISMATCH"],review:["review","MANUAL REVIEW"],failed:["failed","FAILED"],stopped:["skipped","Stopped"]};
+const docLinks=(p,exec,i,check)=>[["preview","ERP Preview"],["attachment","Supplier attachment"]].filter(([k])=>(p.documents||{})[k]).map(([k,l])=>` · <a class="link" target="_blank" title="${escAttr(p.documents[k])}" href="/api/executions/${encodeURIComponent(exec)}/pi/${i}/document/${k}?attempt=${check}">${l}</a>`).join("");
 function timeline(p){
   if(!p.stages) return `<div class="mini">Stage details were not recorded for this run.</div><div style="margin-top:6px;font-size:12.5px">${esc(p.remark||"")}</div>${attempts(p)}`;
   const clock=t=>t?new Date(t).toLocaleTimeString():"";
@@ -1001,7 +1003,7 @@ function timeline(p){
     rows.map(c=>`<tr><td style="white-space:nowrap">${esc(c.label)}${c.ok?" "+tag("waiting","Note only"):""}</td><td>${esc(c.erp.replace(/\.0$/,""))}</td><td>${esc(c.pi.replace(/\.0$/,""))}</td><td class="mini">${esc(c.note||"")}</td></tr>`).join("")+"</tbody></table></div>"
     :(["failed","review"].includes(p.status)?`<div style="margin-top:12px;color:var(--bad);font-size:12.5px">${esc(p.remark||"")}</div>`:"");
   const [fix,noFix]=fixOf(p,STREAM.meta.pis.indexOf(p)), said=fix||noFix?`<div style="margin-top:12px;font-size:12.5px"><b>${fix?"Remark for the merchant:":"No remark:"}</b> ${esc(fix||noFix)}</div>`:"";
-  return `<div class="mini">${p.started?"Started "+clock(p.started):""}${p.seconds!=null?" · took "+dur(p.seconds):""}${p.attempt>1?" · attempt "+p.attempt:""}${p.supplier?" · "+esc(p.supplier):""}${p.report?` · <a class="link" target="_blank" href="/api/executions/${encodeURIComponent(STREAM.meta.exec_id)}/pi/${STREAM.meta.pis.indexOf(p)}/report">View report</a>`:""}${p.evidence_dir?` · <a class="link" target="_blank" href="/api/executions/${encodeURIComponent(STREAM.meta.exec_id)}/pi/${STREAM.meta.pis.indexOf(p)}/evidence">Source evidence</a>`:""}${p.scan_dir?` · <a class="link" target="_blank" href="/api/executions/${encodeURIComponent(STREAM.meta.exec_id)}/pi/${STREAM.meta.pis.indexOf(p)}/scan">Scan and OCR readings</a>`:""}</div>
+  return `<div class="mini">${p.started?"Started "+clock(p.started):""}${p.seconds!=null?" · took "+dur(p.seconds):""}${p.attempt>1?" · attempt "+p.attempt:""}${p.supplier?" · "+esc(p.supplier):""}${p.report?` · <a class="link" target="_blank" href="/api/executions/${encodeURIComponent(STREAM.meta.exec_id)}/pi/${STREAM.meta.pis.indexOf(p)}/report">View report</a>`:""}${p.evidence_dir?` · <a class="link" target="_blank" href="/api/executions/${encodeURIComponent(STREAM.meta.exec_id)}/pi/${STREAM.meta.pis.indexOf(p)}/evidence">Source evidence</a>`:""}${p.scan_dir?` · <a class="link" target="_blank" href="/api/executions/${encodeURIComponent(STREAM.meta.exec_id)}/pi/${STREAM.meta.pis.indexOf(p)}/scan">Scan and OCR readings</a>`:""}${docLinks(p,STREAM.meta.exec_id,STREAM.meta.pis.indexOf(p),(p.history||[]).length+1)}</div>
     <ol class="tl">${ol}</ol>${(p.unclear||[]).map(u=>`<div style="margin-top:10px;font-size:12.5px;color:var(--warn)">${esc(u)}</div>`).join("")}${diff}${said}${gapList(p).length?`<div style="margin-top:12px;font-size:12.5px"><b>Not read or not fitting (for information):</b><ul style="margin:4px 0 0;padding-left:18px">${gapList(p).map(g=>`<li>${esc(g)}</li>`).join("")}</ul></div>`:""}${attempts(p)}`;
 }
 // ----- retry one failed PI -----
@@ -1059,7 +1061,7 @@ function attempts(p){
   if(!(p.history||[]).length) return "";
   const e=encodeURIComponent(STREAM.meta.exec_id), i=STREAM.meta.pis.indexOf(p);
   return `<div class="scroll" style="margin-top:14px"><table><thead><tr><th>Earlier attempts</th><th>Result</th><th>Reason</th><th></th></tr></thead><tbody>`+
-    p.history.map((h,n)=>`<tr><td style="white-space:nowrap">${n?"Retry "+n:"Original"} · ${when(h.finished||h.started)}</td><td>${tag(...(FINAL[h.status]||["waiting",esc(h.status)]))}</td><td class="mini">${esc(h.remark||"")}</td><td class="num">${h.report?`<a class="link" target="_blank" href="/api/executions/${e}/pi/${i}/report?attempt=${n}">View report</a>`:""}</td></tr>`).join("")+"</tbody></table></div>";
+    p.history.map((h,n)=>`<tr><td style="white-space:nowrap">${n?"Retry "+n:"Original"} · ${when(h.finished||h.started)}</td><td>${tag(...(FINAL[h.status]||["waiting",esc(h.status)]))}</td><td class="mini">${esc(h.remark||"")}</td><td class="num">${h.report?`<a class="link" target="_blank" href="/api/executions/${e}/pi/${i}/report?attempt=${n}">View report</a>`:""}${docLinks(h,STREAM.meta.exec_id,i,n+1)}</td></tr>`).join("")+"</tbody></table></div>";
 }
 function togglePiRow(i){ LIVE.open.has(i)?LIVE.open.delete(i):LIVE.open.add(i); renderLive(); const b=$(`#livePis [data-i="${i}"] .caret`); if(b) b.focus(); }
 function renderLive(){
@@ -1101,8 +1103,9 @@ function fixOf(p,i){
   return STREAM.meta&&["running","paused","stopping"].includes(STREAM.meta.state)?[p.short_remark||"",p.no_remark||""]:["","Comparing the documents once more…"]; }
 // ----- bulk PI actions in the ERP: select, look at the summary, confirm; nothing happens before that -----
 const ACT={data:null,exec:"",sel:new Set(),sum:null,why:{},on:new Set(),task:new Map(),text:new Map()};
-const ACT_RES={confirmed:["waiting","Waiting"],saving:["active","Saving"],done:["done","Done"],refused:["mismatch","Not done"],failed:["failed","Failed"],unconfirmed:["failed","Check in ERP"],stopped:["skipped","Not done"]};
-const CHECKED={matched:["done","PASS"],mismatched:["mismatch","MISMATCH"],review:["review","MANUAL REVIEW"]};
+const ACT_RES={confirmed:["waiting","Waiting"],saving:["active","Saving"],done:["done","Done"],refused:["mismatch","Not done"],failed:["failed","Failed"],unconfirmed:["failed","Check in ERP"],stopped:["skipped","Not done"],lifted:["skipped","Lifted"]};
+const CHECKED={matched:["done","PASS"],mismatched:["mismatch","MISMATCH"],review:["review","MANUAL REVIEW"],failed:["failed","Not completed"]};
+const reviewable=()=>((ACT.data||{}).plan||[]).filter(r=>r.can_review);
 const eligible=()=>((ACT.data||{}).plan||[]).filter(r=>r.action&&!ACT.why[r.index]);     // why: left out by the second look
 const nAct=(rows,a)=>rows.filter(r=>r.action===a).length;
 const passSend=(p,s,zero)=>[p&&`${p} to pass`,s&&`${s} to send back`].filter(Boolean).join(", ")||zero;
@@ -1110,7 +1113,7 @@ async function loadActions(){
   const id=STREAM.meta?STREAM.meta.exec_id:""; let d;
   try{ d=await api("/api/actions?exec_id="+encodeURIComponent(id)); }catch(e){ $("#actNote").textContent="Could not load: "+e.message; return; }
   if(!d) return; ACT.data=d; if(ACT.exec!==id){ ACT.exec=id; ACT.sel.clear(); ACT.why={}; }
-  const ok=new Set(eligible().map(r=>r.index)); ACT.sel=new Set([...ACT.sel].filter(i=>ok.has(i)));
+  const ok=new Set([...eligible(),...reviewable()].map(r=>r.index)); ACT.sel=new Set([...ACT.sel].filter(i=>ok.has(i)));
   $("#actSwitch").setAttribute("aria-checked",d.enabled); $("#actState").textContent=d.enabled?"ON":"OFF";
   $("#actNote").textContent=d.enabled?"Right after each check, PASS becomes PI Verified By Team ERP without remarks and MISMATCH becomes PI Send Back To Merchant with its own remark. Uncertain PIs are left to you. An action that fails is tried once more at the end. PIs checked while this was OFF are only acted on when you confirm them here."
     :"While OFF, the bot never passes or sends back a PI by itself. PIs are checked as usual and the recommended action is shown at each PI. To carry it out, tick the PIs and press Execute PI Actions; you confirm the list first.";
@@ -1121,11 +1124,14 @@ async function loadActions(){
     ||`<tr><td colspan="6">${emptyBox("No ERP actions yet","PIs you pass or send back from this panel are listed here.")}</td></tr>`;
 }
 function drawSelection(){
-  const d=ACT.data||{}, all=eligible(), sel=all.filter(r=>ACT.sel.has(r.index)), busy=d.running, b=$("#actExec"), box=$("#actAllRows");
+  const d=ACT.data||{}, all=eligible(), sel=all.filter(r=>ACT.sel.has(r.index)), more=ACT.sel.size-sel.length, busy=d.running, b=$("#actExec"), box=$("#actAllRows");
   $("#actBar").style.display=d.exec_id?"":"none"; box.disabled=!all.length||busy; box.checked=all.length>0&&sel.length===all.length; box.indeterminate=sel.length>0&&sel.length<all.length;
   $("#actAllLabel").textContent=`Select all eligible PIs (${all.length})`;
-  $("#actCount").textContent=busy?"Available when the run has finished.":!all.length?"The check leaves every PI of this run to you. The reason is shown at each PI.":sel.length?`Selected: ${passSend(nAct(sel,"pass"),nAct(sel,"send_back"))}`:"Tick PIs in the ERP action column.";
-  b.disabled=busy||!possible().length; b.textContent=sel.length?`Execute PI Actions (${sel.length})`:"Execute PI Actions"; }
+  $("#actCount").textContent=busy?"Available when the run has finished.":!all.length&&!more?"The check leaves every PI of this run to you. The reason is shown at each PI.":ACT.sel.size?`Selected: ${[passSend(nAct(sel,"pass"),nAct(sel,"send_back")),more&&`${more} for Manual Review`].filter(Boolean).join(", ")}`:"Tick PIs in the ERP action column.";
+  b.disabled=busy||!possible().length; b.textContent=ACT.sel.size?`Execute PI Actions (${ACT.sel.size})`:"Execute PI Actions"; }
+async function liftReview(i,b){ b.disabled=true;
+  try{ await api("/api/actions/review/lift","POST",{exec_id:ACT.exec,index:i}); toast("Manual Review lifted"); }catch(e){ toast(e.message); }
+  await loadActions(); }
 function pickAction(i,on){ ACT.sel[on?"add":"delete"](i); drawSelection(); }
 function selAllActions(on){ ACT.sel=new Set(on?eligible().map(r=>r.index):[]); drawSelection(); renderLive(); }
 // The ERP action column: what can be done with the PI, or what has been done.
@@ -1137,10 +1143,12 @@ function actionCell(p,i){
   const again=r&&r.retry&&!d.running?`<button class="ghost" style="padding:4px 10px;font-size:12px;margin-top:4px" title="${last&&last.result==="unconfirmed"?"First asks the PI Register whether the PI is still waiting":"Try the same action once more"}" onclick="retryAction(${i},this)">↻ Retry action</button>`:"";
   if(!r||last&&["done","unconfirmed"].includes(last.result)) return done+again;
   if(again) return done+again+(r.by_hand&&r.action!=="send_back"?`<div><button class="link" style="margin-top:3px" onclick="openActions(${i})">Send back…</button></div>`:"");
-  const own=r.by_hand&&!d.running?`<button class="link" style="margin-top:3px" onclick="openActions(${i})">Send back…</button>`:"";
-  if(ACT.why[i]) return (done||`<div class="mini actwhy">${esc(ACT.why[i])}</div>`)+own;
-  if(!r.action) return (done||(["pending","processing"].includes(p.status)?"":`<div class="mini actwhy">${esc(r.reason)}</div>`))+own;
-  return `<label class="actpick"><input type="checkbox" ${ACT.sel.has(i)?"checked":""} ${d.running?"disabled":""} aria-label="${r.action==="pass"?"Pass":"Send back"} ${escAttr(p.pi_number)}" onclick="pickAction(${i},this.checked)"> ${d.enabled?"":"Recommended: "}${r.action==="pass"?"Pass":"Send back"}</label>${done?`<div style="margin-top:4px">${done}</div>`:""}`; }
+  if(r.review&&r.review.by!==undefined) return `${tag("review","Manual Review")}<div class="mini actwhy" style="margin-top:3px">Set by ${esc(r.review.by||"a user")}, ${when(r.review.ts)}: ${esc(r.review.remark)}</div>${d.running?"":`<button class="link" style="margin-top:3px" onclick="liftReview(${i},this)">Lift</button>`}`;
+  const own=d.running?"":`<div style="margin-top:3px">${[r.by_hand&&`<button class="link" onclick="openActions(${i})">Send back…</button>`,r.can_review&&`<button class="link" onclick="openActions(${i},'manual_review')">Manual Review…</button>`].filter(Boolean).join(" · ")}</div>`;
+  const pick=r.can_review?`<label class="actpick"><input type="checkbox" ${ACT.sel.has(i)?"checked":""} ${d.running?"disabled":""} aria-label="Select ${escAttr(p.pi_number)}" onclick="pickAction(${i},this.checked)"> Select</label>`:"";
+  if(ACT.why[i]) return pick+(done||`<div class="mini actwhy">${esc(ACT.why[i])}</div>`)+own;
+  if(!r.action) return pick+(done||(["pending","processing"].includes(p.status)?"":`<div class="mini actwhy">${esc(r.reason)}</div>`))+own;
+  return `<label class="actpick"><input type="checkbox" ${ACT.sel.has(i)?"checked":""} ${d.running?"disabled":""} aria-label="${r.action==="pass"?"Pass":"Send back"} ${escAttr(p.pi_number)}" onclick="pickAction(${i},this.checked)"> ${d.enabled?"":"Recommended: "}${r.action==="pass"?"Pass":"Send back"}</label>${done?`<div style="margin-top:4px">${done}</div>`:""}${r.can_review&&!d.running?`<div style="margin-top:3px"><button class="link" onclick="openActions(${i},'manual_review')">Manual Review…</button></div>`:""}`; }
 async function retryAction(i,b){ b.disabled=true; b.textContent="Queued";
   try{ const exec=ACT.exec, r=await api("/api/actions/retry","POST",{exec_id:exec,index:i}); toast("Retry queued. Keep the PI Register open in the ERP."); loadActions(); await followJob(r.job.job_id,exec); }catch(e){ toast(e.message); }
   loadActions(); }
@@ -1161,48 +1169,53 @@ async function setActions(on){ const b=$("#actSwitch"); b.disabled=true;
   loadStatus(); await loadActions(); b.disabled=false; if($("#actDlg").open&&ACT.sum) drawActions(); }
 // The summary lists every PI of the run that can be passed or sent back, ticked or not. The server looks at the
 // saved documents once more before it is shown. hand: a PI for which the user has just chosen Send back.
-const possible=()=>((ACT.data||{}).plan||[]).filter(r=>r.action||r.by_hand);
-async function openActions(hand){
+const possible=()=>((ACT.data||{}).plan||[]).filter(r=>r.action||r.by_hand||r.can_review);
+async function openActions(hand,task="send_back"){
   const indexes=possible().map(r=>r.index), dlg=$("#actDlg"); if(!indexes.length) return;
   ACT.sum=null; $("#actLead").textContent=`Cross-checking the saved documents of ${indexes.length} PI${indexes.length>1?"s":""} once more…`;
   ["#actSum","#actManual","#actRows"].forEach(x=>$(x).innerHTML=""); $("#actTbl").style.display=$("#actWarn").style.display=$("#actOff").style.display="none"; $("#actGo").disabled=true; $("#actGo").textContent="Please wait"; if(!dlg.open) dlg.showModal();
   try{
     const sum=await api("/api/actions/summary","POST",{exec_id:ACT.exec,indexes}), rank=r=>r.action==="pass"?2:r.action?0:1;
-    sum.rows.sort((a,b)=>rank(a)-rank(b)||a.index-b.index); ACT.on=new Set(); ACT.task=new Map(); ACT.text=new Map();
+    sum.rows.sort((a,b)=>rank(a)-rank(b)||a.index-b.index); ACT.on=new Set(); ACT.task=new Map(); ACT.text=new Map(); ACT.rev=new Map(); $("#revAll").value="";
     for(const r of sum.rows){
-      if(r.action?ACT.sel.has(r.index):r.index===hand) ACT.on.add(r.index);
-      if(r.index===hand) ACT.on.add(r.index);
-      ACT.task.set(r.index,r.index===hand?"send_back":r.action||"send_back"); ACT.text.set(r.index,r.fix);
-      if(!r.action){ ACT.why[r.index]=r.reason; ACT.sel.delete(r.index); } }
+      if(r.index===hand||hand===undefined&&ACT.sel.has(r.index)) ACT.on.add(r.index);
+      const lost=!r.action&&(ACT.data.plan.find(x=>x.index===r.index)||{}).action;       // the second look takes the recommendation back
+      if(lost){ ACT.why[r.index]=r.reason; ACT.sel.delete(r.index); ACT.on.delete(r.index); }
+      ACT.task.set(r.index,r.index===hand?task:r.action||(r.can_review?"manual_review":"send_back")); ACT.text.set(r.index,r.fix);
+      ACT.rev.set(r.index,r.action?"":(r.reason||"").replace(/^Manual Review Required: /,"").slice(0,300)); }
     ACT.sum=sum; drawActions(); drawSelection(); renderLive();
   }catch(e){ $("#actLead").textContent=e.message; $("#actGo").textContent="Not possible"; } }
 // A send back is the user's own decision unless it is exactly what the check says, remark included.
 const byHand=r=>ACT.task.get(r.index)==="send_back"&&!(r.action==="send_back"&&ACT.text.get(r.index)===r.remark);
 function drawActions(){
-  const rows=ACT.sum.rows, sure=rows.filter(r=>r.action), T=ACT.sum.tasks, never=ACT.data.plan.filter(r=>!r.action&&!r.by_hand);
-  $("#actLead").textContent=`Run ${ACT.sum.exec_id}. Only the ticked PIs are passed or sent back. The remark names each certain difference with its ERP and PI value, and can be changed.`;
+  const rows=ACT.sum.rows, sure=rows.filter(r=>r.action), T=ACT.sum.tasks, never=ACT.data.plan.filter(r=>!r.action&&!r.by_hand&&!r.can_review);
+  $("#actLead").textContent=`Run ${ACT.sum.exec_id}. Only the ticked PIs are changed. The remark of a send back names each certain difference with its ERP and PI value, and can be changed. Manual Review is only recorded in this panel, with your reason; the PI is then neither passed nor sent back until somebody lifts it.`;
+  $("#revBar").style.display=rows.some(r=>r.can_review)?"flex":"none";
   $("#actTbl").style.display="";
-  $("#actRows").innerHTML=rows.map(r=>{ const i=r.index, back=ACT.task.get(i)==="send_back", n=escAttr(r.pi_number);
+  $("#actRows").innerHTML=rows.map(r=>{ const i=r.index, task=ACT.task.get(i), back=task==="send_back", rev=task==="manual_review", n=escAttr(r.pi_number);
     return `<tr><td><input type="checkbox" ${ACT.on.has(i)?"checked":""} aria-label="${n}" onclick="ACT.on[this.checked?'add':'delete'](${i});drawGo()"></td><td class="mono" style="white-space:nowrap">${esc(r.pi_number)}</td><td>${tag(...CHECKED[r.status])}${r.reason?`<div class="mini actwhy" style="margin-top:3px">${esc(r.reason)}</div>`:""}</td>
-      <td><select aria-label="ERP task for ${n}" onchange="chooseTask(${i},this.value)"><option value="pass" ${back?"":"selected"} ${r.action==="pass"?"":"disabled"}>${esc(T.pass)}${r.action==="pass"?"":" (only after PASS)"}</option><option value="send_back" ${back?"selected":""}>${esc(T.send_back)}</option></select><div class="mini" style="margin-top:3px" id="actBy${i}"></div></td>
-      <td class="act-remark">${back?`<textarea rows="2" maxlength="300" data-i="${i}" placeholder="${escAttr(r.fix?"Remark for the merchant (required)":"No certain difference to report. Write what must be corrected.")}" aria-label="Remark for ${n}" oninput="ACT.text.set(${i},this.value);drawGo()">${esc(ACT.text.get(i))}</textarea>`:"None"}</td></tr>`; }).join("");
+      <td><select aria-label="ERP task for ${n}" onchange="chooseTask(${i},this.value)"><option value="pass" ${task==="pass"?"selected":""} ${r.action==="pass"?"":"disabled"}>${esc(T.pass)}${r.action==="pass"?"":" (only after PASS)"}</option><option value="send_back" ${back?"selected":""} ${r.by_hand||r.action==="send_back"?"":"disabled"}>${esc(T.send_back)}</option><option value="manual_review" ${rev?"selected":""} ${r.can_review?"":"disabled"}>Manual Review</option></select><div class="mini" style="margin-top:3px" id="actBy${i}"></div></td>
+      <td class="act-remark">${back?`<textarea rows="2" maxlength="300" data-i="${i}" placeholder="${escAttr(r.fix?"Remark for the merchant (required)":"No certain difference to report. Write what must be corrected.")}" aria-label="Remark for ${n}" oninput="ACT.text.set(${i},this.value);drawGo()">${esc(ACT.text.get(i))}</textarea>`:rev?`<textarea rows="2" maxlength="300" data-i="${i}" placeholder="Reason for the Manual Review (required)" aria-label="Reason for ${n}" oninput="ACT.rev.set(${i},this.value);drawGo()">${esc(ACT.rev.get(i))}</textarea>`:"None"}</td></tr>`; }).join("");
   $("#actManual").innerHTML=never.length?`<div class="sgroup" style="margin:16px 0 6px">Not possible from here (${never.length})</div><div class="scroll" style="max-height:18vh;overflow:auto"><table><tbody>${never.map(r=>`<tr><td class="mono" style="white-space:nowrap">${esc(r.pi_number)}</td><td class="mini">${esc(r.reason)}</td></tr>`).join("")}</tbody></table></div>`:"";
   $("#actAll").disabled=!sure.length; drawGo(); }
 function drawGo(){                                      // everything that follows from the ticks, tasks and remarks
-  const rows=ACT.sum.rows, sure=rows.filter(r=>r.action), on=rows.filter(r=>ACT.on.has(r.index)), np=on.filter(r=>ACT.task.get(r.index)==="pass").length, ns=on.length-np, off=!ACT.data.enabled;
+  const rows=ACT.sum.rows, sure=rows.filter(r=>r.action), on=rows.filter(r=>ACT.on.has(r.index)), np=on.filter(r=>ACT.task.get(r.index)==="pass").length, nr=on.filter(r=>ACT.task.get(r.index)==="manual_review").length, ns=on.length-np-nr, off=!ACT.data.enabled;
   const t=(n,l,c)=>`<div class="stat"><div class="n">${n}</div><div class="l"><span class="dot ${c}"></span>${l}</div></div>`;
-  const blank=on.some(r=>ACT.task.get(r.index)==="send_back"&&ACT.text.get(r.index).replace(/[\s!-/:-@[-`{-~]/g,"").length<5), ticked=sure.filter(r=>ACT.on.has(r.index)).length;
-  $("#actSum").innerHTML=t(np,"Will be passed","g")+t(ns,"Will be sent back","a")+t(rows.length-on.length,"Left out","v");
-  rows.forEach(r=>{ $("#actBy"+r.index).textContent=!byHand(r)?"":!r.action&&!ACT.on.has(r.index)?"Tick to send back":"Your decision"+(r.action==="pass"?", the check says PASS":""); });
+  const short=x=>x.replace(/[\s!-/:-@[-`{-~]/g,"").length<5, blank=on.some(r=>ACT.task.get(r.index)==="send_back"&&short(ACT.text.get(r.index))), noReason=on.some(r=>ACT.task.get(r.index)==="manual_review"&&short(ACT.rev.get(r.index))), ticked=sure.filter(r=>ACT.on.has(r.index)).length;
+  $("#actSum").innerHTML=t(np,"Will be passed","g")+t(ns,"Will be sent back","a")+t(nr,"Set to Manual Review","v")+t(rows.length-on.length,"Left out","");
+  rows.forEach(r=>{ $("#actBy"+r.index).textContent=!byHand(r)?"":!r.action&&!ACT.on.has(r.index)?"Tick to send back":"Your decision"+(r.action==="pass"?", the check says PASS":""); if(ACT.task.get(r.index)==="manual_review"&&ACT.on.has(r.index)) $("#actBy"+r.index).textContent="Your decision, nothing is done in the ERP"; });
   $("#actAll").checked=sure.length>0&&ticked===sure.length; $("#actAll").indeterminate=on.length>0&&ticked<sure.length;
-  $("#actWarn").style.display=on.length?"":"none"; $("#actOff").style.display=off&&on.length?"flex":"none"; $("#actGo").disabled=!on.length||blank;
-  $("#actGo").textContent=!on.length?"Nothing selected":blank?"Write the remark first":"Confirm: "+[np&&`pass ${np}`,ns&&`send back ${ns}`].filter(Boolean).join(", "); }
+  $("#actWarn").style.display=np+ns?"":"none"; $("#actOff").style.display=off&&np+ns?"flex":"none"; $("#actGo").disabled=!on.length||blank||noReason;
+  $("#actGo").textContent=!on.length?"Nothing selected":blank?"Write the remark first":noReason?"Write the reason first":"Confirm: "+[np&&`pass ${np}`,ns&&`send back ${ns}`,nr&&`Manual Review ${nr}`].filter(Boolean).join(", "); }
 function chooseTask(i,v){ ACT.task.set(i,v); ACT.on.add(i); drawActions(); const x=$(`#actRows textarea[data-i="${i}"]`); if(x) x.focus(); }
 function tickActions(on){ ACT.sum.rows.forEach(r=>{ if(!on) ACT.on.delete(r.index); else if(r.action) ACT.on.add(r.index); }); drawActions(); }   // never ticks a PI the check leaves to the user
+function reviewTicked(){                                 // all ticked PIs at once, with one reason
+  const why=$("#revAll").value.trim(), rows=ACT.sum.rows.filter(r=>ACT.on.has(r.index)&&r.can_review); if(!rows.length) return toast("Tick the PIs first");
+  rows.forEach(r=>{ ACT.task.set(r.index,"manual_review"); if(why) ACT.rev.set(r.index,why); }); drawActions(); }
 async function confirmActions(btn){
-  if(!ACT.sum) return; const exec=ACT.sum.exec_id, items=ACT.sum.rows.filter(r=>ACT.on.has(r.index)).map(r=>byHand(r)?{index:r.index,action:"send_back",remark:ACT.text.get(r.index),by_hand:true}:{index:r.index,action:r.action,remark:r.remark}); if(!items.length) return;
+  if(!ACT.sum) return; const exec=ACT.sum.exec_id, items=ACT.sum.rows.filter(r=>ACT.on.has(r.index)).map(r=>ACT.task.get(r.index)==="manual_review"?{index:r.index,action:"manual_review",remark:ACT.rev.get(r.index)}:byHand(r)?{index:r.index,action:"send_back",remark:ACT.text.get(r.index),by_hand:true}:{index:r.index,action:r.action,remark:r.remark}); if(!items.length) return;
   btn.disabled=true;
-  try{ const r=await api("/api/actions/confirm","POST",{exec_id:exec,items}); $("#actDlg").close(); ACT.sel.clear(); toast(`${r.count} PI action${r.count>1?"s":""} started`); loadActions(); await followJob(r.job.job_id,exec);
+  try{ const r=await api("/api/actions/confirm","POST",{exec_id:exec,items}); $("#actDlg").close(); ACT.sel.clear(); toast([r.count&&`${r.count} PI action${r.count>1?"s":""} started`,r.reviewed&&`${r.reviewed} set to Manual Review`].filter(Boolean).join(", ")); loadActions(); if(r.job) await followJob(r.job.job_id,exec);
   }catch(e){ $("#actLead").textContent=e.message; toast(e.message); }
   btn.disabled=false; await loadActions(); }
 

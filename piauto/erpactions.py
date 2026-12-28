@@ -120,6 +120,8 @@ class ErpActions:
                 nonlocal saved
                 if not self.allowed(it):                     # the last moment; what is open is closed with Cancel
                     raise self.approve.Halt(OFF + ". Nothing was saved")
+                if actions.under_review(actions.history(self.active()), it["pi_number"]):
+                    raise self.approve.Halt("This PI was set to Manual Review meanwhile. Nothing was saved")
                 self.note(it, "saving", "Pressing Save")
                 saved = True
             try:

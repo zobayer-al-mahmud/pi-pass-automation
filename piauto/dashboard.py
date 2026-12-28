@@ -62,7 +62,9 @@ def _exec_rows(exec_id: str, meta: dict, root: str) -> list:
     rows = []
     for i, p in enumerate(meta.get("pis", [])):
         can_retry, tries = execlog.retryable(p), len(p.get("history") or [])
+        check = tries + 1                                # which of its checks the row shows, for the stored documents
         if p.get("status") not in VERDICT and p.get("history"):
+            check = tries
             p = {**p, **p["history"][-1]}            # being retried: the last result still stands
         if p.get("status") not in VERDICT:
             continue
@@ -74,6 +76,7 @@ def _exec_rows(exec_id: str, meta: dict, root: str) -> list:
                      "mismatch_fields": list(dict.fromkeys(f.get("mismatch_fields") or [])),
                      "checked_at": p.get("finished") or f.get("ts") or meta.get("started"),
                      "exec_id": exec_id, "index": i, "retryable": can_retry, "retries": tries,
+                     "documents": p.get("documents"), "check": check,
                      "report": f"/api/executions/{exec_id}/pi/{i}/report" if p.get("report") else ""})
     return rows
 

@@ -185,12 +185,19 @@ delete accounts. All accounts have the same rights.
 - A `config/admin.yaml` with one account (before 28 Dec 2026) keeps working. The first account change rewrites it and keeps
   the old file as `config/admin.yaml.<date>.bak`. A panel older than that cannot read the new file; put the backup back first.
 
-### Downloaded documents are deleted after 7 days
+### Every Preview and attachment is stored
+
+Right after the download, the worker stores both documents of every PI unchanged in `storage/documents.db` (SQLite, never committed,
+`piauto/filestore.py`), linked to the PI number, the run and the check; a retry adds its own. They are kept for good and open from
+the PI's details and from *Reports*, for signed-in users only. `GET /api/documents?pi_number=...` lists all documents of a PI.
+Include `storage/` in the backup of the PC. All comparing is done by the worker on the backend; the page only shows its results.
+
+### The working copies are deleted after 7 days
 
 The panel deletes ERP Previews and supplier attachments in `logs/erp_capture` once they are 7 days old: when it starts and
 then every hour, never during a run (`piauto/documents.py`, `KEEP_DAYS`). `logs/documents_deleted.jsonl` lists what was
 deleted. Results, reports, extracted values, the PI Register lists and the evidence and scans kept with each run stay. To act on
-or look again at an older PI, check it again; that downloads its documents anew.
+an older PI, check it again; that downloads its documents anew. The stored documents above are not affected.
 
 ---
 
@@ -202,6 +209,9 @@ or look again at an older PI, check it again; that downloads its documents anew.
   PIs are checked as usual and the recommended action is shown. *Execute PI Actions* carries out only the PIs that a person
   confirms, once. The worker checks the switch itself, right up to Save; a missing or unreadable setting means OFF.
   The state is shown on every page, and every change and action is on record (`logs/actions.jsonl`).
+- **Manual Review** is the third choice beside Pass and Send Back in *Execute PI Actions*, for one PI or several, with a reason.
+  It is recorded in the ERP action log (who, when, why) and changes nothing in the ERP. From then on the PI is neither passed nor
+  sent back, by the bot or by hand and also after a new check, until somebody presses *Lift*.
 - **An action counts as done only when the PI Register says so.** When Save was pressed but not confirmed, a retry
   first asks the register whether the PI is still waiting there.
 - **Lost ERP session** (Log On screen, session or network error, closed window): the whole run pauses; finished results

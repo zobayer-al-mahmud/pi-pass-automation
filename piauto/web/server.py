@@ -40,6 +40,7 @@ from .. import actions
 from .. import execlog
 from .. import dashboard
 from .. import documents
+from .. import filestore
 from ..erp import grid
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
@@ -424,6 +425,30 @@ def api_pi_scan_file(exec_id, index, name):
     r = send_from_directory(folder, name, as_attachment=not shown)
     r.headers["X-Content-Type-Options"] = "nosniff"
     return r
+
+
+@app.route("/api/documents")
+@login_required
+def api_documents():
+    """Every stored Preview and attachment of a PI, newest first: ?pi_number="""
+    return jsonify({"documents": [{**d, "address": f"/api/executions/{d['exec_id']}/pi/{d['pi_index']}/document/{d['side']}"
+                                                   f"?attempt={d['attempt']}"}
+                                  for d in filestore.find(request.args.get("pi_number") or "")]})
+
+
+@app.route("/api/executions/<exec_id>/pi/<int:index>/document/<side>")
+@login_required
+def api_pi_document(exec_id, index, side):
+    """A stored document, exactly as it was downloaded. Kinds that could run something are saved, never shown."""
+    from io import BytesIO
+    from flask import send_file
+    got = filestore.read(exec_id, index, side, _number("attempt", 0) or None)
+    if got is None:
+        return Response("<p style='font-family:sans-serif;padding:20px'>This document was not stored.</p>",
+                        mimetype="text/html"), 404
+    name, content = got
+    shown = name.lower().endswith((".pdf", ".png", ".jpg", ".jpeg", ".txt"))
+    return send_file(BytesIO(content), download_name=name, as_attachment=not shown)
 
 
 @app.route("/api/erp/ready")
@@ -843,7 +868,7 @@ def _actions_view(exec_id="") -> dict:
     active = wk.active_job_ids()
     past = actions.history(active)
     out = {"enabled": actions.enabled(), "tasks": actions.TASKS, "exec_id": exec_id, "plan": [],
-           "log": [e for e in past if e.get("action") in actions.TASKS or e.get("action") == "switch"][:200]}
+           "log": [e for e in past if e.get("action") in actions.TASKS or e.get("action") in ("switch", actions.REVIEW)][:200]}
     if exec_id:
         meta = execlog.read_meta(exec_id)
         out["running"] = meta.get("state") in ("running", "paused", "stopping")
@@ -907,14 +932,16 @@ def api_actions_summary():
 def api_actions_confirm():
     """The user confirmed this exact list: {"exec_id", "items": [{"index", "action", "remark"}]}.
     Every item must still be what the server itself decides, or nothing is queued at all. The exception
-    is an item with "by_hand": true, a send back the user chose with a remark of their own. Works with the switch ON
+    is an item with "by_hand": true, a send back the user chose with a remark of their own. An item with the action
+    "manual_review" and a reason is only recorded here: nothing is done in the ERP, and nothing can be until it is lifted. Works with the switch ON
     or OFF: the switch is about what the bot does by itself."""
     body = request.json or {}
     exec_id, items = str(body.get("exec_id") or ""), body.get("items")
-    if (cs.get_settings().get("run", {}) or {}).get("erp_driver") != "desktop":
-        return jsonify({"error": "The live ERP is not selected in Settings."}), 409
     if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
         return jsonify({"error": "No PIs were confirmed."}), 400
+    if (any(i.get("action") != actions.REVIEW for i in items)
+            and (cs.get_settings().get("run", {}) or {}).get("erp_driver") != "desktop"):
+        return jsonify({"error": "The live ERP is not selected in Settings."}), 409
     wk.clear_interrupted()
     with _RETRY_LOCK:                                # two clicks at once must queue one job
         try:
@@ -925,10 +952,19 @@ def api_actions_confirm():
             return jsonify({"error": "This run was not found."}), 404
         if view["running"]:
             return jsonify({"error": "This run is still working. Wait until it has finished."}), 409
-        by_index, chosen = {r["index"]: r for r in view["plan"]}, {}
+        by_index, chosen, review = {r["index"]: r for r in view["plan"]}, {}, {}
         known = {"latest": actions._latest(execlog.EXEC_ROOT), "past": actions.history(wk.active_job_ids())}
         for it in items:
             r = by_index.get(it.get("index"))
+            if r and (r["index"] in chosen or r["index"] in review):
+                return jsonify({"error": f"{r['pi_number']} is in the list twice. Nothing was done."}), 409
+            if it.get("action") == actions.REVIEW:
+                reason, why = actions.review_reason(it.get("remark"))
+                why = (actions.review_blocked(meta, r["index"], **known) if r else "It is not in this run") or why
+                if why:
+                    return jsonify({"error": f"{r['pi_number'] if r else 'A PI'}: {why}. Nothing was done."}), 409
+                review[r["index"]] = reason
+                continue
             if r and it.get("by_hand") is True and it.get("action") == actions.SEND_BACK and r["index"] not in chosen:
                 own = (actions.by_hand(meta, r["index"], it.get("remark"), **known) if r["by_hand"]
                        else {"action": None, "reason": r["reason"]})
@@ -944,6 +980,10 @@ def api_actions_confirm():
                                 + " Nothing was done; look at the list again."}), 409
             chosen[r["index"]] = r
         by, stamp = session.get("user") or "", uuid.uuid4().hex[:10]
+        for i, reason in sorted(review.items()):
+            actions.set_review(meta, i, reason, by)
+        if not chosen:
+            return jsonify({"job": None, "count": 0, "reviewed": len(review)})
         todo = [{"id": f"act-{stamp}-{i}", "index": i, "pi_number": r["pi_number"], "status": r["status"],
                  "action": r["action"], "task": actions.TASKS[r["action"]], "remark": r["remark"], "by": by,
                  "by_hand": r["by_hand"], "manual": True}
@@ -954,7 +994,7 @@ def api_actions_confirm():
         for it in todo:
             actions.record({**it, "exec_id": exec_id, "job_id": job["job_id"], "result": "confirmed",
                             "message": "Confirmed, waiting for its turn"})
-    return jsonify({"job": job, "count": len(todo), "detail": _kick_worker(False, cs.get_settings())})
+    return jsonify({"job": job, "count": len(todo), "reviewed": len(review), "detail": _kick_worker(False, cs.get_settings())})
 
 
 @app.route("/api/actions/retry", methods=["POST"])
@@ -993,10 +1033,31 @@ def api_actions_retry():
     return jsonify({"job": job, "count": 1, "detail": _kick_worker(False, cs.get_settings())})
 
 
+@app.route("/api/actions/review/lift", methods=["POST"])
+@login_required
+def api_actions_lift():
+    """End the Manual Review of one PI: {"exec_id", "index"}. Nothing happens to the PI by that; the check's own
+    recommendation can be carried out again."""
+    body = request.json or {}
+    exec_id, index = str(body.get("exec_id") or ""), body.get("index")
+    with _RETRY_LOCK:
+        try:
+            if type(index) is not int or index < 0:
+                raise ValueError
+            meta = execlog.read_meta(exec_id)
+            p = meta["pis"][index]
+        except (OSError, ValueError, KeyError, IndexError):
+            return jsonify({"error": "This PI was not found in the run."}), 404
+        if not actions.under_review(actions.history(wk.active_job_ids()), p.get("pi_number")):
+            return jsonify({"error": f"{p.get('pi_number')} is not set to Manual Review."}), 409
+        actions.set_review(meta, index, "", session.get("user") or "", lift=True)
+    return jsonify({"ok": True})
+
+
 @app.route("/api/actions/log.csv")
 @login_required
 def api_actions_csv():
-    rows = [e for e in actions.history(wk.active_job_ids()) if e.get("action") in actions.TASKS]
+    rows = [e for e in actions.history(wk.active_job_ids()) if e.get("action") in actions.TASKS or e.get("action") == actions.REVIEW]
     return Response("\ufeff" + actions.to_csv(rows), mimetype="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="erp_actions.csv"'})
 

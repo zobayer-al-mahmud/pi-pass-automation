@@ -20,6 +20,7 @@ import json
 import os
 import re
 import threading
+import uuid
 from datetime import datetime, timedelta
 
 import yaml
@@ -34,6 +35,7 @@ LOG = os.path.join(execlog.ROOT, "logs", "actions.jsonl")
 
 PASS, SEND_BACK = "pass", "send_back"
 TASKS = {PASS: "PI Verified By Team ERP", SEND_BACK: "PI Send Back To Merchant"}
+REVIEW, REVIEW_TASK = "manual_review", "Manual Review"      # a decision of a person, kept here only: nothing in the ERP
 MIN_REMARK, MAX_REMARK = 5, remarks.LIMIT         # a remark written by hand
 MAX_AGE_HOURS = 24                      # an older check may no longer describe what is in the ERP
 
@@ -119,6 +121,54 @@ def to_csv(rows) -> str:
     return buf.getvalue()
 
 
+# --- set to Manual Review by a person --------------------------------------------------------------
+def under_review(past: list, pi_number) -> dict:
+    """The entry that set this PI to Manual Review, or {}. It holds for every check of the PI, also a new one, until
+    somebody lifts it."""
+    key = norm(pi_number)
+    e = next((e for e in past or [] if e.get("action") == REVIEW and norm(e.get("pi_number")) == key), {})
+    return e if e.get("result") == "done" else {}
+
+
+def review_blocked(meta: dict, index: int, *, latest: dict, past: list) -> str:
+    """Why this PI cannot be set to Manual Review now; '' when it can."""
+    p = meta["pis"][index]
+    key = norm(p.get("pi_number"))
+    if meta.get("simulate"):
+        return "This run only re-checked saved files"
+    if not key or p.get("status") not in (execlog.PI_MATCHED, execlog.PI_MISMATCHED, execlog.PI_REVIEW, execlog.PI_FAILED):
+        return "The check did not finish"
+    if under_review(past, key):
+        return "Already set to Manual Review"
+    if (latest or {}).get(key) != (meta["exec_id"], index):
+        return "There is a newer check of this PI"
+    for e in past or []:
+        if e.get("action") in TASKS and norm(e.get("pi_number")) == key and e["ts"] >= (p.get("finished") or ""):
+            if e.get("result") == "done":
+                return "Already done in the ERP"
+            if e.get("result") in OPEN:
+                return "Already confirmed and waiting"
+    return ""
+
+
+def review_reason(text) -> tuple:
+    """(reason, '') as it is recorded, or ('', what is wrong with it)."""
+    reason = " ".join(text.split()) if isinstance(text, str) else ""
+    if len(re.sub(r"\W", "", reason)) < MIN_REMARK:
+        return "", "Write the reason for the Manual Review"
+    if len(reason) > MAX_REMARK or not reason.isprintable():
+        return "", f"The reason must be plain text of at most {MAX_REMARK} characters"
+    return reason, ""
+
+
+def set_review(meta: dict, index: int, reason: str, by: str, lift: bool = False) -> dict:
+    p = meta["pis"][index]
+    return record({"id": f"rev-{uuid.uuid4().hex[:10]}-{index}", "exec_id": meta["exec_id"], "index": index,
+                   "pi_number": p.get("pi_number"), "status": p.get("status"), "action": REVIEW, "task": REVIEW_TASK,
+                   "remark": reason, "by": by, "by_hand": True, "manual": True, "result": "lifted" if lift else "done",
+                   "message": "Manual Review lifted" if lift else "Set to Manual Review. Nothing was changed in the ERP"})
+
+
 # --- the decision --------------------------------------------------------------------------------
 def _latest(root) -> dict:
     """{PI number: (exec_id, index)} of the newest live check of every PI, also one that did not finish."""
@@ -148,6 +198,9 @@ def blocked(meta: dict, index: int, *, latest: dict = None, past: list = None, n
     key = norm(p.get("pi_number"))
     if not key or sum(norm(q.get("pi_number")) == key for q in meta["pis"]) > 1:
         return "This PI number is in the run more than once"
+    mark = under_review(past, key)
+    if mark:
+        return f"Set to Manual Review by {mark.get('by') or 'a user'}: {mark.get('remark')}"
     if (latest or {}).get(key) != (meta["exec_id"], index):
         return "There is a newer check of this PI"
     try:
@@ -402,6 +455,8 @@ def plan(exec_id: str, *, cap_dir: str, root: str = None, active_jobs=(), meta: 
         out.append({"index": i, "pi_number": p.get("pi_number"), "status": p.get("status"), "finished": p.get("finished"),
                     "retry": last.get("result") in RETRY and not blocked(meta, i, latest=latest, past=past, again=True),
                     "by_hand": not blocked(meta, i, latest=latest, past=past),
+                    "can_review": not review_blocked(meta, i, latest=latest, past=past),
+                    "review": {k: v for k, v in under_review(past, p.get("pi_number")).items() if k in ("by", "remark", "ts")},
                     "fix": text, "no_fix": why,
                     **settle(p, decide(meta, i, latest=latest, past=past), cap_dir)})
     return out

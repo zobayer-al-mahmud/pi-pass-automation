@@ -37,7 +37,8 @@ def no_real_erp(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(actions, "LOG", str(d / "actions.jsonl"))
     monkeypatch.setattr(accounts, "ADMIN", str(d / "admin.yaml"))        # missing = a new one with admin / admin
     monkeypatch.setattr(accounts, "LOG", str(d / "accounts.jsonl"))
-    from piauto import worker
+    from piauto import filestore, worker
+    monkeypatch.setattr(filestore, "DB", str(d / "storage" / "documents.db"))
     for name, sub in (("JOBS_DIR", ""), ("QUEUE_DIR", "queue"), ("DONE_DIR", "done"), ("RUNNING", "running.json"),
                       ("CONTROL", "control.json"), ("WORKER", "worker.json")):
         monkeypatch.setattr(worker, name, os.path.join(str(d), "jobs", sub) if sub else os.path.join(str(d), "jobs"))
