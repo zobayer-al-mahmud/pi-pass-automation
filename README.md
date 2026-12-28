@@ -157,6 +157,20 @@ holds the salted password hashes and the session key — it is git-ignored, and 
 refused and hidden, and the first password has to be changed at sign-in. In every mode the panel refuses changes that come from
 another site, and stops sign-in attempts for 5 minutes after 10 wrong passwords from one address.
 
+### Production: the service and the address on the LAN
+
+The app needs a signed-in Windows desktop with the ERP (Safari, Java, Word), so it runs on the Windows PC. A Linux server on the LAN
+only gives it an address: nginx there passes the requests on through an SSH connection that the PC opens.
+
+- `piauto/service.py` keeps the panel (production mode, waitress, this PC only) and the SSH connection running and starts again
+  whatever ends. It starts at Windows sign-in. Stop it with `python -m piauto.service --stop`; its record is `logs/service.log`.
+- `config/service.yaml` (from `config/service.example.yaml`, never committed) names the server. Sign-in is by SSH key only.
+- On the server, once: `sudo bash install.sh <server address> <address of the application that already uses port 80>` from `deploy/`.
+  It adds one nginx site for the panel's own addresses; everything else on port 80 goes to the other application as before.
+  It undoes itself when that application answers differently. `sudo bash uninstall.sh` takes the site away again.
+- The address is plain HTTP: passwords and documents cross the LAN unencrypted.
+- When the PC is off or nobody is signed in, the address shows *The automation PC is offline*.
+
 ### Admin accounts
 
 Under *Accounts* any signed-in admin can create accounts, reset the password of another account, and disable, enable or
@@ -180,11 +194,14 @@ or look again at an older PI, check it again; that downloads its documents anew.
 
 ---
 
-### Automated PI actions, session protection and retries (27 Dec 2026)
+### Automatic Pass / Send Back, session protection and retries
 
 - **Switch ON:** right after its check, a PASS becomes *PI Verified By Team ERP* (no remarks) and a MISMATCH becomes
   *PI Send Back To Merchant* with the remark for that PI. Manual Review and uncertain results are never acted on.
-  **Switch OFF:** PIs are only checked; *Execute PI Actions* shows a list to confirm.
+  **Switch OFF:** the bot does nothing in the ERP by itself, in no run, retry or rerun, and tries nothing a second time.
+  PIs are checked as usual and the recommended action is shown. *Execute PI Actions* carries out only the PIs that a person
+  confirms, once. The worker checks the switch itself, right up to Save; a missing or unreadable setting means OFF.
+  The state is shown on every page, and every change and action is on record (`logs/actions.jsonl`).
 - **An action counts as done only when the PI Register says so.** When Save was pressed but not confirmed, a retry
   first asks the register whether the PI is still waiting there.
 - **Lost ERP session** (Log On screen, session or network error, closed window): the whole run pauses; finished results

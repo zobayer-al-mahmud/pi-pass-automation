@@ -186,6 +186,7 @@
     <a data-s="account">Accounts</a>
   </nav>
   <div class="spacer"></div>
+  <button class="logout theme" id="autoState" onclick="gotoSection('pis')" title="Open the switch" role="status"></button>
   <button class="logout theme" id="themeBtn" onclick="switchTheme()"></button>
   <a class="logout" href="/logout">Sign out ({{ user }})</a>
 </aside>
@@ -308,7 +309,7 @@
 
   <!-- PI REGISTER + LIVE DASHBOARD (unified) -->
   <section class="section" id="pis">
-    <h2>PI Register &amp; Live Dashboard</h2><div class="lead">Import a PI Register Excel export (or fetch live from the ERP), pick the ones to verify, and process just those — the selection table stays visible while live stats stream below. Both login modes feed the same engine. Checking never changes anything in the ERP; PIs are passed or sent back right after their check while Automated PI actions is ON; while it is OFF, only when you confirm the list.</div>
+    <h2>PI Register &amp; Live Dashboard</h2><div class="lead">Import a PI Register Excel export (or fetch live from the ERP), pick the ones to verify, and process just those — the selection table stays visible while live stats stream below. Both login modes feed the same engine. Checking never changes anything in the ERP; PIs are passed or sent back right after their check while Automatic Pass / Send Back is ON; while it is OFF, only when you confirm the list.</div>
     <div class="panel">
       <div class="toolbar">
         <button onclick="document.getElementById('piFile').click()">⇪ Import Excel</button>
@@ -367,7 +368,7 @@
     </div>
     <div class="panel" id="actPanel">
       <div class="toolbar" style="margin-bottom:6px">
-        <button class="sw" id="actSwitch" role="switch" aria-checked="false" onclick="switchActions()"><i aria-hidden="true"></i><b>Automated PI actions: <span id="actState">OFF</span></b></button>
+        <button class="sw" id="actSwitch" role="switch" aria-checked="false" onclick="switchActions()"><i aria-hidden="true"></i><b>Automatic Pass / Send Back: <span id="actState">OFF</span></b></button>
       </div>
       <div class="mini" id="actNote" role="status"></div>
       <div class="toolbar actbar" id="actBar" style="display:none">
@@ -491,11 +492,11 @@
   <div class="tbl-wrap" id="actTbl" style="max-height:46vh;margin-top:14px"><table><thead><tr><th style="width:28px"><input type="checkbox" id="actAll" aria-label="Select every PI with a clear result" onclick="tickActions(this.checked)"></th><th>PI Number</th><th>Check result</th><th>ERP task</th><th>Remarks</th></tr></thead><tbody id="actRows"></tbody></table></div>
   <div id="actManual"></div>
   <div class="mini" id="actWarn" style="margin-top:14px;color:var(--warn)">This changes the PIs in the ERP and cannot be undone from this panel. Keep the PI Register open with the submitted list, and leave the mouse and keyboard alone until it has finished.</div>
-  <div class="toolbar" id="actOff" style="display:none;margin:14px 0 0;flex-wrap:nowrap"><span role="status" style="font-size:13px;flex:1"><b>Automated PI actions are OFF.</b> Switch them ON to be able to confirm. From then on every new check is also acted on at once.</span><button id="actOn" style="white-space:nowrap" onclick="switchActions(true)">Switch ON</button></div>
+  <div class="toolbar" id="actOff" style="display:none;margin:14px 0 0;flex-wrap:nowrap"><span role="status" style="font-size:13px;flex:1"><b>Automatic Pass / Send Back is OFF.</b> Only the PIs you confirm here are passed or sent back, once each. The switch stays OFF.</span></div>
   <div class="foot"><button class="ghost" onclick="$('#actDlg').close()">Cancel</button><button id="actGo" onclick="confirmActions(this)" disabled></button></div>
 </dialog>
 <dialog id="onDlg" aria-labelledby="onTitle" style="width:min(560px,94vw)">
-  <h3 id="onTitle">Switch ON automated PI actions?</h3>
+  <h3 id="onTitle">Switch ON automatic Pass / Send Back?</h3>
   <div style="font-size:14px;line-height:1.6">While ON, the bot acts in the ERP right after each check, <b>without asking again</b>:
     <ul style="margin:8px 0;padding-left:20px"><li>PASS becomes PI Verified By Team ERP, without remarks.</li><li>MISMATCH becomes PI Send Back To Merchant, with the remark for that PI.</li><li>Manual Review and every uncertain result is left to you.</li></ul>
     This cannot be undone from the panel. PIs that were already checked are not touched.</div>
@@ -548,6 +549,7 @@ function gotoSection(s){ const a=document.querySelector(`#nav a[data-s="${s}"]`)
 // ---- dashboard ----
 async function loadStatus(){
   const s = await api("/api/status");
+  if(!s) return; $("#autoState").innerHTML=`<span class="dot ${s.auto_actions?"g":""}" style="display:inline-block;margin-right:7px"></span>Auto Pass / Send Back: <b>${s.auto_actions?"ON":"OFF"}</b>`;
   $("#pwbanner").innerHTML = s.must_change_password ?
     '<div class="banner">You are using the default password. Change it in <b>Accounts</b>.</div>' : "";
 }
@@ -1111,11 +1113,11 @@ async function loadActions(){
   const ok=new Set(eligible().map(r=>r.index)); ACT.sel=new Set([...ACT.sel].filter(i=>ok.has(i)));
   $("#actSwitch").setAttribute("aria-checked",d.enabled); $("#actState").textContent=d.enabled?"ON":"OFF";
   $("#actNote").textContent=d.enabled?"Right after each check, PASS becomes PI Verified By Team ERP without remarks and MISMATCH becomes PI Send Back To Merchant with its own remark. Uncertain PIs are left to you. An action that fails is tried once more at the end. PIs checked while this was OFF are only acted on when you confirm them here."
-    :"While OFF, PIs are only checked and nothing is changed in the ERP. Execute PI Actions shows a summary to confirm.";
-  $("#procNote").textContent=d.enabled?"Automated PI actions are ON: each PI is passed or sent back right after its check.":"";
+    :"While OFF, the bot never passes or sends back a PI by itself. PIs are checked as usual and the recommended action is shown at each PI. To carry it out, tick the PIs and press Execute PI Actions; you confirm the list first.";
+  $("#procNote").textContent=d.enabled?"Automatic Pass / Send Back is ON: each PI is passed or sent back right after its check.":"";
   drawBatch(); drawSelection(); if(STREAM.meta&&STREAM.meta.exec_id===d.exec_id) renderLive();
   $("#actLog").innerHTML=d.log.map(e=>e.action==="switch"?`<tr><td class="mini" style="white-space:nowrap">${when(e.ts)}</td><td colspan="5" class="mini">${esc(e.message)}${e.by?" by "+esc(e.by):""}</td></tr>`
-    :`<tr><td class="mini" style="white-space:nowrap" title="${escAttr(e.ts)}">${when(e.ts)}</td><td class="mono">${esc(e.pi_number)}</td><td>${tag(...(CHECKED[e.status]||["waiting",esc(e.status)]))}</td><td>${esc(e.task)}${e.by_hand||e.auto||e.retry||e.again?`<div class="mini" style="margin-top:3px">${[e.by_hand?"Chosen by "+esc(e.by||"the user"):e.auto?"Automatic":"",e.retry?"second try":e.again?"retried by "+esc(e.by||"the user"):""].filter(Boolean).join(", ")}</div>`:""}</td><td class="act-remark">${esc(e.remark||"None")}</td><td>${tag(...(ACT_RES[e.result]||["waiting",esc(e.result)]))}<div class="mini" style="margin-top:3px">${esc(e.message||"")}</div></td></tr>`).join("")
+    :`<tr><td class="mini" style="white-space:nowrap" title="${escAttr(e.ts)}">${when(e.ts)}</td><td class="mono">${esc(e.pi_number)}</td><td>${tag(...(CHECKED[e.status]||["waiting",esc(e.status)]))}</td><td>${esc(e.task)}${e.by_hand||e.auto||e.retry||e.again||e.manual?`<div class="mini" style="margin-top:3px">${[e.by_hand?"Chosen by "+esc(e.by||"the user"):e.auto?"Automatic":e.manual&&!e.again?"Confirmed by "+esc(e.by||"the user"):"",e.retry?"second try":e.again?"retried by "+esc(e.by||"the user"):""].filter(Boolean).join(", ")}</div>`:""}</td><td class="act-remark">${esc(e.remark||"None")}</td><td>${tag(...(ACT_RES[e.result]||["waiting",esc(e.result)]))}<div class="mini" style="margin-top:3px">${esc(e.message||"")}</div></td></tr>`).join("")
     ||`<tr><td colspan="6">${emptyBox("No ERP actions yet","PIs you pass or send back from this panel are listed here.")}</td></tr>`;
 }
 function drawSelection(){
@@ -1138,8 +1140,8 @@ function actionCell(p,i){
   const own=r.by_hand&&!d.running?`<button class="link" style="margin-top:3px" onclick="openActions(${i})">Send back…</button>`:"";
   if(ACT.why[i]) return (done||`<div class="mini actwhy">${esc(ACT.why[i])}</div>`)+own;
   if(!r.action) return (done||(["pending","processing"].includes(p.status)?"":`<div class="mini actwhy">${esc(r.reason)}</div>`))+own;
-  return `<label class="actpick"><input type="checkbox" ${ACT.sel.has(i)?"checked":""} ${d.running?"disabled":""} aria-label="${r.action==="pass"?"Pass":"Send back"} ${escAttr(p.pi_number)}" onclick="pickAction(${i},this.checked)"> ${r.action==="pass"?"Pass":"Send back"}</label>${done?`<div style="margin-top:4px">${done}</div>`:""}`; }
-async function retryAction(i,b){ if(!ACT.data.enabled) return toast("Automated PI actions are OFF. Switch them ON first."); b.disabled=true; b.textContent="Queued";
+  return `<label class="actpick"><input type="checkbox" ${ACT.sel.has(i)?"checked":""} ${d.running?"disabled":""} aria-label="${r.action==="pass"?"Pass":"Send back"} ${escAttr(p.pi_number)}" onclick="pickAction(${i},this.checked)"> ${d.enabled?"":"Recommended: "}${r.action==="pass"?"Pass":"Send back"}</label>${done?`<div style="margin-top:4px">${done}</div>`:""}`; }
+async function retryAction(i,b){ b.disabled=true; b.textContent="Queued";
   try{ const exec=ACT.exec, r=await api("/api/actions/retry","POST",{exec_id:exec,index:i}); toast("Retry queued. Keep the PI Register open in the ERP."); loadActions(); await followJob(r.job.job_id,exec); }catch(e){ toast(e.message); }
   loadActions(); }
 // Shows a queued job live as soon as the worker has started it.
@@ -1154,9 +1156,9 @@ function drawBatch(){
     <div class="bar" role="progressbar" aria-label="Batch progress" aria-valuemin="0" aria-valuemax="${b.total}" aria-valuenow="${end}" style="margin:0 0 10px"><i style="width:${end/b.total*100}%"></i></div>
     <div class="stats">${t(b.done,"Done","g")+t(b.not_done,"Not done","a")+t(b.check,"Check in ERP","r")+t(b.waiting,"Waiting")}</div></div>`; }
 function switchActions(on=!(ACT.data||{}).enabled){ on?$("#onDlg").showModal():setActions(false); }
-async function setActions(on){ const b=$("#actSwitch"); b.disabled=$("#actOn").disabled=true;
-  try{ await api("/api/actions/switch","POST",{enabled:on}); toast("Automated PI actions "+(on?"ON":"OFF")); }catch(e){ toast(e.message); }
-  await loadActions(); b.disabled=$("#actOn").disabled=false; if($("#actDlg").open&&ACT.sum) drawActions(); }
+async function setActions(on){ const b=$("#actSwitch"); b.disabled=true;
+  try{ await api("/api/actions/switch","POST",{enabled:on}); toast("Automatic Pass / Send Back "+(on?"ON":"OFF")); }catch(e){ toast(e.message); }
+  loadStatus(); await loadActions(); b.disabled=false; if($("#actDlg").open&&ACT.sum) drawActions(); }
 // The summary lists every PI of the run that can be passed or sent back, ticked or not. The server looks at the
 // saved documents once more before it is shown. hand: a PI for which the user has just chosen Send back.
 const possible=()=>((ACT.data||{}).plan||[]).filter(r=>r.action||r.by_hand);
@@ -1193,7 +1195,7 @@ function drawGo(){                                      // everything that follo
   $("#actSum").innerHTML=t(np,"Will be passed","g")+t(ns,"Will be sent back","a")+t(rows.length-on.length,"Left out","v");
   rows.forEach(r=>{ $("#actBy"+r.index).textContent=!byHand(r)?"":!r.action&&!ACT.on.has(r.index)?"Tick to send back":"Your decision"+(r.action==="pass"?", the check says PASS":""); });
   $("#actAll").checked=sure.length>0&&ticked===sure.length; $("#actAll").indeterminate=on.length>0&&ticked<sure.length;
-  $("#actWarn").style.display=on.length?"":"none"; $("#actOff").style.display=off&&on.length?"flex":"none"; $("#actGo").disabled=off||!on.length||blank;
+  $("#actWarn").style.display=on.length?"":"none"; $("#actOff").style.display=off&&on.length?"flex":"none"; $("#actGo").disabled=!on.length||blank;
   $("#actGo").textContent=!on.length?"Nothing selected":blank?"Write the remark first":"Confirm: "+[np&&`pass ${np}`,ns&&`send back ${ns}`].filter(Boolean).join(", "); }
 function chooseTask(i,v){ ACT.task.set(i,v); ACT.on.add(i); drawActions(); const x=$(`#actRows textarea[data-i="${i}"]`); if(x) x.focus(); }
 function tickActions(on){ ACT.sum.rows.forEach(r=>{ if(!on) ACT.on.delete(r.index); else if(r.action) ACT.on.add(r.index); }); drawActions(); }   // never ticks a PI the check leaves to the user
@@ -1257,6 +1259,7 @@ updateLoginHint();
 
 // init
 loadStatus(); loadDashboard(); loadChecklist(); loadSuppliers(); {% if not production %}loadRegister(); {% endif %}loadSettings();
+setInterval(()=>loadStatus().catch(()=>{}),20000);   // the switch may have been changed by somebody else
 openActiveWhenReady();  // pick up a run in progress after a reload
 </script>
 </body></html>

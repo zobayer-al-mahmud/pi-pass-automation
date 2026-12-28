@@ -11,6 +11,7 @@ venv/
 config/admin.yaml*
 config/settings.yaml
 config/actions.yaml
+config/service.yaml
 
 # Confidential: real PIs, ERP Previews, screenshots, run records, audits
 logs/

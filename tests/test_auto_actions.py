@@ -287,10 +287,7 @@ def test_only_one_automatic_retry_and_then_a_button(bot):
     assert bot.log() == [(GOOD, "failed"), (GOOD, "failed")] and bot.erp.saves == []
     c, ask = _client(), {"exec_id": bot.exec_id, "index": 0}
     row = c.get("/api/actions?exec_id=" + bot.exec_id).json["plan"][0]
-    assert row["retry"] is True
-    actions.set_enabled(False)
-    assert c.post("/api/actions/retry", json=ask).status_code == 409
-    actions.set_enabled(True)
+    assert row["retry"] is True                                           # by hand, also while OFF: see test_switch.py
     bot.erp.window_never_opens = False
     assert c.post("/api/actions/retry", json=ask).status_code == 200
     assert c.post("/api/actions/retry", json=ask).status_code == 409      # already waiting

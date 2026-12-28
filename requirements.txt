@@ -9,6 +9,7 @@ PyYAML>=6.0
 
 # Web server + superadmin panel
 Flask>=3.0
+waitress>=3.0         # serves the panel in production (piauto/service.py)
 
 # OCR for scanned / image attachments (optional but recommended on the ERP host)
 #   also needs the Tesseract binary installed: https://github.com/UB-Mannheim/tesseract/wiki

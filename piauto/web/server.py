@@ -133,6 +133,12 @@ def not_in_production(fn):
     return wrap
 
 
+@app.route("/healthz")
+def healthz():
+    """For piauto.service, which keeps the panel running. Says nothing about the data."""
+    return jsonify({"app": "piauto", "ok": True})
+
+
 NOT_LIVE = "The live ERP is not selected in Settings. Nothing was started."
 
 
@@ -901,11 +907,10 @@ def api_actions_summary():
 def api_actions_confirm():
     """The user confirmed this exact list: {"exec_id", "items": [{"index", "action", "remark"}]}.
     Every item must still be what the server itself decides, or nothing is queued at all. The exception
-    is an item with "by_hand": true, a send back the user chose with a remark of their own."""
+    is an item with "by_hand": true, a send back the user chose with a remark of their own. Works with the switch ON
+    or OFF: the switch is about what the bot does by itself."""
     body = request.json or {}
     exec_id, items = str(body.get("exec_id") or ""), body.get("items")
-    if not actions.enabled():
-        return jsonify({"error": "Automated PI actions are OFF. Switch them ON first."}), 409
     if (cs.get_settings().get("run", {}) or {}).get("erp_driver") != "desktop":
         return jsonify({"error": "The live ERP is not selected in Settings."}), 409
     if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
@@ -941,11 +946,11 @@ def api_actions_confirm():
         by, stamp = session.get("user") or "", uuid.uuid4().hex[:10]
         todo = [{"id": f"act-{stamp}-{i}", "index": i, "pi_number": r["pi_number"], "status": r["status"],
                  "action": r["action"], "task": actions.TASKS[r["action"]], "remark": r["remark"], "by": by,
-                 "by_hand": r["by_hand"]}
+                 "by_hand": r["by_hand"], "manual": True}
                 for i, r in sorted(chosen.items())]
         _refresh_worker()
         job = wk.enqueue_job("manual", selected_pis=[], skip_login=True, by=by,
-                             title=f"ERP actions for {len(todo)} PI(s)", actions={"exec_id": exec_id, "items": todo})
+                             title=f"ERP actions for {len(todo)} PI(s)", actions={"exec_id": exec_id, "items": todo, "switch_on": actions.enabled()})
         for it in todo:
             actions.record({**it, "exec_id": exec_id, "job_id": job["job_id"], "result": "confirmed",
                             "message": "Confirmed, waiting for its turn"})
@@ -959,8 +964,6 @@ def api_actions_retry():
     decided anew. When Save had been pressed, the worker first asks the PI Register what became of it."""
     body = request.json or {}
     exec_id, index = str(body.get("exec_id") or ""), body.get("index")
-    if not actions.enabled():
-        return jsonify({"error": "Automated PI actions are OFF. Switch them ON first."}), 409
     if (cs.get_settings().get("run", {}) or {}).get("erp_driver") != "desktop":
         return jsonify({"error": "The live ERP is not selected in Settings."}), 409
     wk.clear_interrupted()
@@ -981,10 +984,10 @@ def api_actions_retry():
         by = session.get("user") or ""
         it = {"id": f"act-{uuid.uuid4().hex[:10]}-{index}", "index": index, "pi_number": p["pi_number"],
               "status": p["status"], "action": now["action"], "task": actions.TASKS[now["action"]],
-              "remark": now["remark"], "by": by, "by_hand": now["by_hand"], "again": True}
+              "remark": now["remark"], "by": by, "by_hand": now["by_hand"], "again": True, "manual": True}
         _refresh_worker()
         job = wk.enqueue_job("manual", selected_pis=[], skip_login=True, by=by, title=f"Retry the ERP action of {p['pi_number']}",
-                             actions={"exec_id": exec_id, "items": [it]})
+                             actions={"exec_id": exec_id, "items": [it], "switch_on": actions.enabled()})
         actions.record({**it, "exec_id": exec_id, "job_id": job["job_id"], "result": "confirmed",
                         "message": "Retry requested, waiting for its turn"})
     return jsonify({"job": job, "count": 1, "detail": _kick_worker(False, cs.get_settings())})
@@ -1131,8 +1134,7 @@ def api_stream(exec_id=None):
                 yield ": waiting\n\n"
 
     return Response(gen(), mimetype="text/event-stream",
-                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no",
-                             "Connection": "keep-alive"})
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.route("/api/executions/<exec_id>/report")
@@ -1340,7 +1342,7 @@ def api_status():
             lines = [l for l in f if l.strip()]
         if lines:
             last = json.loads(lines[-1]).get("run_id")
-    return jsonify({"settings": s, "register_count": len(reg), "last_run_id": last,
+    return jsonify({"auto_actions": actions.enabled(), "settings": s, "register_count": len(reg), "last_run_id": last,
                     "must_change_password": accounts.must_change(session["user"])})
 
 
@@ -1411,6 +1413,16 @@ def main(argv=None):
     p.add_argument("--port", type=int, default=8750)
     p.add_argument("--debug", action="store_true")
     args = p.parse_args(argv)
+    if cs.production():
+        from waitress import serve
+        left = wk.clear_interrupted(older_than=60, every_run=True)
+        documents.start()
+        print(f"[panel] production, http://{args.host}:{args.port}, {left} interrupted job(s) closed", flush=True)
+        # Every open live view keeps one thread.
+        # The user's own address comes from the server in front (deploy/), over the connection on this PC.
+        serve(app, host=args.host, port=args.port, threads=64, ident=None, trusted_proxy="127.0.0.1",
+              trusted_proxy_count=1, trusted_proxy_headers={"x-forwarded-for", "x-forwarded-proto"})
+        return
     print(f"\n  P.I Pass Automation — superadmin panel")
     print(f"  Open http://{args.host}:{args.port}   (default login: admin / admin)\n")
     left = wk.clear_interrupted(older_than=60, every_run=True)

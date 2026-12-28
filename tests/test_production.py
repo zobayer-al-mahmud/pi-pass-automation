@@ -108,3 +108,48 @@ def test_the_cookie_is_its_own_and_safe_over_https():
         assert cookie.startswith("piauto_session=") and "HttpOnly" in cookie and "SameSite=Lax" in cookie
         assert ("Secure" in cookie) is secure
         assert r.headers["X-Frame-Options"] == "SAMEORIGIN" and r.headers["X-Content-Type-Options"] == "nosniff"
+
+
+def test_the_production_web_server(monkeypatch):
+    """The real waitress on a free port: live progress arrives, and every user has an address of their own."""
+    import json
+    import socket
+    import threading
+    import time
+    import urllib.request
+
+    from piauto import documents
+    monkeypatch.setenv("PIAUTO_PRODUCTION", "1")
+    monkeypatch.setattr(documents, "start", lambda: None)
+    monkeypatch.setattr(server.wk, "clear_interrupted", lambda **k: 0)
+    monkeypatch.setattr(server, "_failed", {})
+    state = {"state": "running"}
+    monkeypatch.setattr(server.execlog, "read_meta", lambda i: dict(state))
+    monkeypatch.setattr(server.execlog, "read_events", lambda i, since_seq=0: [])
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    threading.Thread(target=server.main, args=(["--port", str(port)],), daemon=True).start()
+    base = f"http://127.0.0.1:{port}"
+
+    def ask(path, body=None, cookie="", user="10.0.0.1"):
+        r = urllib.request.Request(base + path, data=None if body is None else json.dumps(body).encode(), headers={
+            "Content-Type": "application/json", "Cookie": cookie, "X-Forwarded-For": user, "X-Forwarded-Proto": "http"})
+        try:
+            return urllib.request.urlopen(r, timeout=20)
+        except urllib.error.HTTPError as e:
+            return e
+    for _ in range(100):
+        try:
+            assert json.load(ask("/healthz")) == {"app": "piauto", "ok": True}
+            break
+        except urllib.error.URLError:
+            time.sleep(0.1)
+    accounts.change_own_password("admin", "own-password")
+    cookie = ask("/login", {"username": "admin", "password": "own-password"}).headers["Set-Cookie"].split(";")[0]
+    live = ask("/api/stream/exec-1", cookie=cookie)
+    assert live.status == 200 and b"meta" in live.readline() and b"running" in live.readline()
+    state["state"] = "done"
+    assert b"event: end" in live.read()
+    assert [ask("/login", {"username": "x", "password": "y"}, user="10.0.0.2").status for _ in range(server.FAILS + 1)][-1] == 429
+    assert ask("/login", {"username": "x", "password": "y"}, user="10.0.0.3").status == 401

@@ -1,0 +1,82 @@
+"""piauto.service: what has to run is started again when it ends. Only harmless stand-in programs are started here."""
+import sys
+import threading
+import time
+
+import pytest
+
+from piauto import service
+
+
+@pytest.fixture
+def place(tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "LOGS", str(tmp_path))
+    monkeypatch.setattr(service, "STOP", str(tmp_path / "service.stop"))
+    monkeypatch.setattr(service, "CONFIG", str(tmp_path / "service.yaml"))
+    return tmp_path
+
+
+def _wait(test, seconds=15):
+    end = time.time() + seconds
+    while time.time() < end:
+        if test():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def test_the_connection_comes_from_the_settings_only(place):
+    assert service.connection() == []
+    (place / "service.yaml").write_text("server: bot@host-1\nserver_port: 9000\n", encoding="utf-8")
+    c = service.connection()
+    assert c[0] == "ssh" and c[-1] == "bot@host-1" and "127.0.0.1:9000:127.0.0.1:8750" in c
+    assert "BatchMode=yes" in c and "StrictHostKeyChecking=yes" in c                 # never asks for or takes a password
+    for bad in ("server: -oProxyCommand=calc\n", "server: 'a b'\n", "server: x\nserver_port: '1'\n", "server_port: 1\n"):
+        (place / "service.yaml").write_text(bad, encoding="utf-8")
+        with pytest.raises(ValueError):
+            service.connection()
+
+
+def test_what_ends_is_started_again_with_growing_pauses(place):
+    c = service.Child("x", [sys.executable, "-c", "pass"])
+    c.tend(0)
+    first = c.p
+    first.wait(20)
+    c.tend(1)                                       # at once the first time
+    assert c.p is not None and c.p is not first
+    c.p.wait(20)
+    c.tend(2)
+    assert c.p is None and c.next == 7
+    c.tend(6)
+    assert c.p is None
+    c.tend(7)
+    assert c.p is not None
+    c.end()
+
+
+def test_a_program_that_cannot_be_started_does_not_end_the_service(place):
+    c = service.Child("x", [str(place / "missing.exe")])
+    c.tend(0)
+    assert c.p is None and c.next == 5
+
+
+def test_it_runs_once_restarts_a_silent_panel_and_stops_when_told(place, monkeypatch):
+    kids = [service.Child("panel", [sys.executable, "-c", "import time; time.sleep(60)"])]
+    monkeypatch.setattr(service, "_children", lambda: kids)
+    monkeypatch.setattr(service, "answers", lambda port=0: False)
+    monkeypatch.setattr(service, "CHECK_SECONDS", 0.2)
+    monkeypatch.setattr(service, "FAILS", 2)
+    codes = []
+    t = threading.Thread(target=lambda: codes.append(service.run()))
+    t.start()
+    try:
+        assert _wait(lambda: kids[0].p is not None)
+        pid = kids[0].p.pid
+        assert service.run() == 1                                      # a second one ends at once
+        assert _wait(lambda: kids[0].p is not None and kids[0].p.pid != pid)
+    finally:
+        assert service.stop() == 0
+        t.join(20)
+    assert codes == [0] and kids[0].p.poll() is not None
+    assert "does not answer" in (place / "service.log").read_text(encoding="utf-8")
+    assert service.stop() == 0                                         # not running: nothing to do

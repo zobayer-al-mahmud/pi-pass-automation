@@ -321,9 +321,9 @@ def _results(run):
             if e["action"] != "switch"}
 
 
-def test_the_switch_is_off_by_default_and_off_means_nothing_happens(run):
-    assert run.c.get("/api/actions").json["enabled"] is False
-    assert _confirm(run).status_code == 409 and worker.list_queue() == []
+def test_the_switch_is_off_by_default_and_never_on_by_mistake(run):
+    assert run.c.get("/api/actions").json["enabled"] is False and run.c.get("/api/status").json["auto_actions"] is False
+    assert worker.list_queue() == [] and run.erp.clicks == []
     for bad in ("true", 1, None):
         assert run.c.post("/api/actions/switch", json={"enabled": bad}).status_code == 400
     with open(actions.CONFIG, "w") as f:
@@ -514,8 +514,7 @@ def test_a_send_back_by_hand_needs_a_remark_and_there_is_no_pass_by_hand(run, it
 
 
 def test_a_decision_by_hand_does_not_lift_the_safety_checks(run):
-    assert _confirm(run, [_own(0)]).status_code == 409                    # the switch is OFF
-    actions.set_enabled(True)
+    assert not actions.enabled()                                          # a person's decision does not need the switch
     assert _confirm(run, [_own(0), _own(0)]).status_code == 409           # twice in one list
     assert _confirm(run, [_own(0)]).status_code == 200
     assert _confirm(run, [_own(0)]).status_code == 409                    # already confirmed

@@ -1,0 +1,3 @@
+# Copy to config/service.yaml (never committed). The server on the LAN that passes requests on to this PC.
+server: user@SERVER-ADDRESS     # signs in with an SSH key; a password is never stored
+server_port: 8751               # where the connection arrives on the server, for the server itself only

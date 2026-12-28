@@ -18,7 +18,7 @@ SETTINGS = os.path.join(CONFIG_DIR, "settings.yaml")
 
 
 def production() -> bool:
-    """PIAUTO_PRODUCTION=1. Demo data, simulated runs and their controls do not exist then."""
+    """PIAUTO_PRODUCTION=1, set by piauto.service. Demo data, simulated runs and their controls do not exist then."""
     return os.environ.get("PIAUTO_PRODUCTION") == "1"
 
 

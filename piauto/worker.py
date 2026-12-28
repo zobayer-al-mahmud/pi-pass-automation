@@ -458,8 +458,8 @@ def execute_job(job: dict, *, settings: dict = None, cap_dir: str = None,
                     acts = ErpActions(log, job, settings, gate, exec_root=exec_root, cap_dir=cap_dir,
                                       active_jobs=active_job_ids)
                     if plan:
-                        log.info("erp", "Automated PI actions are ON: each PI is passed or sent back right after its check"
-                                 if actions.enabled() else "Automated PI actions are OFF: the PIs are only checked")
+                        log.info("erp", "Automatic Pass / Send Back is ON: each PI is passed or sent back right after its check"
+                                 if actions.enabled() else "Automatic Pass / Send Back is OFF: the PIs are only checked")
                     for i, item in enumerate(plan):
                         gate.check()
                         r, rec = _process_pi_live(item, settings, cap_dir, cfg, log)
@@ -636,8 +636,8 @@ def _execute_actions(job, settings, exec_root, cap_dir=None, approve=None) -> st
                 item = todo[0]
                 acts.place = {"n": of - len(todo) + 1, "of": of}
                 gate.check()
-                if not actions.enabled():
-                    stop_why = "Automated PI actions were switched OFF"
+                if not acts.allowed(item):
+                    stop_why = "Automatic Pass / Send Back was switched OFF"
                     break
                 if item.get("again"):                       # the user pressed Retry at this PI
                     now = actions.retry_of(log.meta, item["index"], cap_dir=cap_dir, **acts.known(own_job=False))

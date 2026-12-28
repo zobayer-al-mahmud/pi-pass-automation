@@ -1,0 +1,188 @@
+"""Keeps the production panel running on this Windows PC and connected to the server on the LAN.
+
+    pythonw -m piauto.service           # run until stopped (started by itself at Windows sign-in)
+    python -m piauto.service --stop     # end the panel and the connection; a run in progress goes on
+
+It starts the panel in production mode, for this PC only, and an SSH connection through which the server
+passes the users' requests on. Whatever ends is started again. It needs a signed-in, unlocked Windows desktop,
+because the ERP is worked with the mouse and keyboard. The connection is described in config/service.yaml (see
+config/service.example.yaml); without that file only the panel on this PC runs. Record: logs/service.log.
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import logging.handlers
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+
+import yaml
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+CONFIG = os.path.join(ROOT, "config", "service.yaml")
+LOGS = os.path.join(ROOT, "logs")
+STOP = os.path.join(LOGS, "service.stop")
+PORT = 8750
+CHECK_SECONDS, FAILS = 10, 6                     # a panel that does not answer for a minute is started again
+_WINDOWLESS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+log = logging.getLogger("piauto.service")
+
+
+def connection() -> list:
+    """The ssh command, or [] when no server is configured."""
+    try:
+        with open(CONFIG, encoding="utf-8") as f:
+            c = yaml.safe_load(f) or {}
+    except FileNotFoundError:
+        return []
+    server, port = str(c.get("server") or ""), c.get("server_port", 8751)
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*", server) or type(port) is not int:
+        raise ValueError("config/service.yaml: server must be user@address and server_port a number")
+    return ["ssh", "-N", "-T", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ConnectTimeout=20",
+            "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "StrictHostKeyChecking=yes",
+            "-R", f"127.0.0.1:{port}:127.0.0.1:{PORT}", server]
+
+
+def answers(port: int = PORT) -> bool:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=8) as r:
+            return b"piauto" in r.read(200)
+    except (OSError, ValueError):
+        return False
+
+
+class Child:
+    """One program that has to run. When it ends it is started again: at once, then after 5, 10, ... 60 seconds."""
+
+    def __init__(self, name: str, command: list, env: dict = None):
+        self.name, self.command, self.env = name, command, env
+        self.p, self.started, self.tries, self.next = None, 0.0, 0, 0.0
+
+    def tend(self, now: float) -> None:
+        if self.p and self.p.poll() is None:
+            if now - self.started > 120:
+                self.tries = 0
+            return
+        if self.p:
+            log.warning("%s ended (code %s)", self.name, self.p.returncode)
+            self.p, self.next = None, now + min(60, 5 * self.tries)
+            self.tries += 1
+        if now < self.next:
+            return
+        with open(os.path.join(LOGS, f"service_{self.name}.log"), "a", encoding="utf-8") as out:
+            try:
+                self.p = subprocess.Popen(self.command, cwd=ROOT, env=self.env, stdin=subprocess.DEVNULL, stdout=out,
+                                          stderr=subprocess.STDOUT, creationflags=_WINDOWLESS)
+            except OSError as e:
+                self.tries += 1
+                self.next = now + min(60, 5 * self.tries)
+                log.error("%s could not be started: %s", self.name, e)
+                return
+        self.started = now
+        log.info("%s started (pid %s)", self.name, self.p.pid)
+
+    def end(self) -> None:
+        if self.p and self.p.poll() is None:
+            self.p.terminate()
+            try:
+                self.p.wait(10)
+            except subprocess.TimeoutExpired:
+                self.p.kill()
+
+
+def _only_one():
+    """The open lock file, or None when another service is running."""
+    f = open(os.path.join(LOGS, "service.lock"), "a+")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return f
+    except OSError:
+        f.close()
+        return None
+
+
+def _children() -> list:
+    python = re.sub(r"pythonw(\.exe)?$", r"python\1", sys.executable, flags=re.I)
+    out = [Child("panel", [python, "-m", "piauto.web", "--host", "127.0.0.1", "--port", str(PORT)],
+                 {**os.environ, "PIAUTO_PRODUCTION": "1", "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"})]
+    try:
+        command = connection()
+        if command:
+            out.append(Child("connection", command))
+        else:
+            log.warning("config/service.yaml is missing: the panel can only be opened on this PC")
+    except ValueError as e:
+        log.error("%s", e)
+    return out
+
+
+def run() -> int:
+    os.makedirs(LOGS, exist_ok=True)
+    lock = _only_one()
+    if lock is None:
+        return 1
+    h = logging.handlers.RotatingFileHandler(os.path.join(LOGS, "service.log"), maxBytes=2_000_000, backupCount=3,
+                                             encoding="utf-8")
+    h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    log.addHandler(h)
+    log.setLevel(logging.INFO)
+    if os.path.exists(STOP):
+        os.remove(STOP)
+    children = _children()
+    for c in children:
+        path = os.path.join(LOGS, f"service_{c.name}.log")
+        if os.path.exists(path) and os.path.getsize(path) > 5_000_000:
+            os.replace(path, path + ".1")
+    log.info("service started")
+    silent, checked = 0, time.monotonic()
+    try:
+        while not os.path.exists(STOP):
+            now = time.monotonic()
+            for c in children:
+                c.tend(now)
+            if now - checked >= CHECK_SECONDS:
+                silent = 0 if children[0].p is None or answers() else silent + 1
+                checked = time.monotonic()
+                if silent >= FAILS:
+                    log.error("the panel does not answer; it is started again")
+                    children[0].end()
+                    silent = 0
+            time.sleep(1)
+    finally:
+        for c in children:
+            c.end()
+        log.info("service stopped")
+        if os.path.exists(STOP):
+            os.remove(STOP)
+        lock.close()
+        log.removeHandler(h)
+        h.close()
+    return 0
+
+
+def stop(seconds: float = 40) -> int:
+    lock = _only_one()
+    if lock is not None:
+        lock.close()
+        return 0                                 # not running
+    open(STOP, "w").close()
+    end = time.monotonic() + seconds
+    while os.path.exists(STOP) and time.monotonic() < end:
+        time.sleep(0.5)
+    return int(os.path.exists(STOP))
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(prog="piauto.service")
+    ap.add_argument("--stop", action="store_true")
+    sys.exit(stop() if ap.parse_args().stop else run())

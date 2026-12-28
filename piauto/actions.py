@@ -57,13 +57,13 @@ def set_enabled(on: bool, by: str = "") -> bool:
     if on != enabled():
         tmp = CONFIG + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            f.write("# Automated PI actions in the ERP. Switched in the panel (PI Register & Live).\n"
+            f.write("# Automatic Pass / Send Back in the ERP. Switched in the panel (PI Register & Live).\n"
                     f"enabled: {'true' if on else 'false'}\n")
         os.replace(tmp, CONFIG)
         now = datetime.now()
         record({"id": now.strftime("switch-%Y%m%d-%H%M%S-%f"), "action": "switch",
                 "result": "on" if on else "off", "by": by,
-                "message": f"Automated PI actions switched {'ON' if on else 'OFF'}"})
+                "message": f"Automatic Pass / Send Back switched {'ON' if on else 'OFF'}"})
     return on
 
 

@@ -2,8 +2,8 @@
 
 * ``after_check``: the switch is ON, so a PI is passed or sent back right after its own check. Only what
   ``actions.decide`` calls certain; everything else is left to the user, with the reason in the log.
-* ``perform``: one PI that the user confirmed.
-* ``retry_failed``: every action that did not succeed gets one more try, after all the PIs of the job.
+* ``perform``: one PI that the user confirmed, whatever the switch says.
+* ``retry_failed``: every action that did not succeed gets one more try, after all the PIs of the job. Only while ON.
 
 An action counts as done only when the PI Register says so (erp/approve.py). When the ERP session is lost the
 whole job waits for the login, and the same PI goes on afterwards. When something is left in the way in the
@@ -16,7 +16,7 @@ import uuid
 from . import actions, control
 
 
-OFF = "Automated PI actions were switched OFF"
+OFF = "Automatic Pass / Send Back was switched OFF"
 
 
 class ErpActions:
@@ -29,6 +29,11 @@ class ErpActions:
         self.root, self.cap_dir, self.active, self.approve, self.cap = exec_root, cap_dir, active_jobs, approve, cap
         self.again = []                         # actions to retry once, in the order they failed
         self.place = {}                         # {"n", "of"} in a confirmed list, for the progress shown
+
+    def allowed(self, it) -> bool:
+        """The switch is only about what the bot does by itself. OFF: nothing automatic, no second try either; what
+        a person confirms while it is OFF is done. Confirmed while it was ON and switched OFF since: stopped."""
+        return actions.enabled() or (not it.get("auto") and (self.job.get("actions") or {}).get("switch_on") is False)
 
     # --- the record -------------------------------------------------------------------------------
     def note(self, it, result, message, level="info"):
@@ -92,7 +97,7 @@ class ErpActions:
         if why:
             return refuse(why)
         self.gate.check()                                   # a pause can last long: is the switch still ON?
-        if not actions.enabled() and not pressed:
+        if not self.allowed(it) and not pressed:
             return refuse(OFF)
         result, message, blocking = self._in_the_erp(it, row)
         if result == "done":
@@ -113,7 +118,7 @@ class ErpActions:
 
             def saving():
                 nonlocal saved
-                if not actions.enabled():                    # the last moment; what is open is closed with Cancel
+                if not self.allowed(it):                     # the last moment; what is open is closed with Cancel
                     raise self.approve.Halt(OFF + ". Nothing was saved")
                 self.note(it, "saving", "Pressing Save")
                 saved = True
@@ -147,7 +152,7 @@ class ErpActions:
             self.log.error("erp", f"{trouble} {it['pi_number']} goes on after the login", pi=it["pi_number"])
             saved_before = saved_before or saved
             self.cap.wait_for_login(trouble)                # returns when the login is verified
-            if not saved_before and not actions.enabled():  # that can take hours
+            if not saved_before and not self.allowed(it):  # that can take hours
                 return "refused", "Not done: " + OFF, ""
 
     def _make_room(self, it, blocking) -> None:
@@ -164,7 +169,7 @@ class ErpActions:
         for n, old in enumerate(todo):
             self.gate.check()
             if not actions.enabled():
-                self.log.warning("erp", "Not tried again: Automated PI actions were switched OFF")
+                self.log.warning("erp", "Not tried again: Automatic Pass / Send Back was switched OFF")
                 return
             it = {**old, "id": f"act-{uuid.uuid4().hex[:10]}-{old['index']}", "retry": 1}
             now = actions.retry_of(self.log.meta, it["index"], cap_dir=self.cap_dir, **self.known())
