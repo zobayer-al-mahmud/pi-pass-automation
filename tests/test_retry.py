@@ -168,6 +168,7 @@ def test_genuine_mismatch_is_not_a_failed_check():
 
 
 def test_second_click_while_running_says_so(env, client):
+    worker._beat("busy")                                  # a worker that lives
     worker._atomic_write(worker.RUNNING, {"job_id": "j", "exec_id": env["exec"],
                                           "retry_of": {"exec_id": env["exec"], "index": 1, "pi_number": "2260519813"}})
     r = client.post("/api/pis/retry", json={"exec_id": env["exec"], "index": 1})

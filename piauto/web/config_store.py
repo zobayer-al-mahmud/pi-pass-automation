@@ -17,6 +17,11 @@ SUPPLIERS = os.path.join(CONFIG_DIR, "suppliers.yaml")
 SETTINGS = os.path.join(CONFIG_DIR, "settings.yaml")
 
 
+def production() -> bool:
+    """PIAUTO_PRODUCTION=1. Demo data, simulated runs and their controls do not exist then."""
+    return os.environ.get("PIAUTO_PRODUCTION") == "1"
+
+
 def abspath(rel: str) -> str:
     return rel if os.path.isabs(rel) else os.path.join(ROOT, rel)
 

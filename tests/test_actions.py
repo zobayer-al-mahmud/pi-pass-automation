@@ -29,6 +29,7 @@ class FakeErp:
         self.saves, self.clicks, self.t = [], [], 1_800_000_000.0
         self.after_save = "ok"          # ok | ignored | message | stays
         self.message = self.stuck_task = self.window_never_opens = self.drop_keys = False
+        self.filter = "Pl Submitted..."  # which list the register shows
         self.on_click = None
         self.trouble = ""               # what the ERP says about its session; nothing works meanwhile
 
@@ -95,6 +96,8 @@ class FakeErp:
             return {"window": "| Win Approval", "submitted": "PI Submitted By Dated-24-DEC-26 by X>>",
                     "task": ("Pl Verified By Team ERP", "P| Send Back To Merchant")[self.task],
                     "remark": self.remark, "save": "<< Save", "cancel": "Cancel"}[name]
+        if name == "filter":
+            return self.filter
         return {"number": (rows[0] if rows else "").replace("PI/", "PV"), "records": str(len(rows)),
                 "amount": f"{first['amount']:,.2f}" if first else "",
                 "status": first.get("status", "")}.get(name, "")

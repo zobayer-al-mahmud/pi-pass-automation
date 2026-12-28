@@ -99,7 +99,9 @@ def _duration(a, b):
         return None
 
 
-def build(register: list, *, root: str = None, jobs_done: str = None, recent: int = 8) -> dict:
+def build(register: list, *, root: str = None, jobs_done: str = None, recent: int = 8, newest: bool = False) -> dict:
+    """``newest``: the last check of a PI counts even when it did not finish. For the ERP actions, where an
+    older result may not be used after a later check failed."""
     root = root or execlog.EXEC_ROOT
     sim = _simulated(jobs_done or os.path.join(execlog.ROOT, "logs", "jobs", "done"))
     rows, activity = [], []
@@ -139,7 +141,7 @@ def build(register: list, *, root: str = None, jobs_done: str = None, recent: in
     latest: dict = {}
     for r in sorted(rows, key=lambda r: r["checked_at"] or ""):
         key = normalize_pi_number(r["pi_number"])
-        if r["verdict"] == "not_completed" and latest.get(key, r)["verdict"] != "not_completed":
+        if not newest and r["verdict"] == "not_completed" and latest.get(key, r)["verdict"] != "not_completed":
             continue
         latest[key] = r
     reg = {}

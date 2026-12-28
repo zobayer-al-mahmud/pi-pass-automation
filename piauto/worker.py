@@ -130,8 +130,10 @@ def _read_json(path, default=None):
 # ============================================================================
 def enqueue_job(mode="manual", *, submitted_by="", selected_pis="all", selected_rows=None,
                 simulate=False, source_exec=None, title="", skip_login=False, retry_of=None, batch=None,
-                actions=None, by="") -> dict:
-    """Append a job to the queue. ``selected_pis`` is a list of PI ids, or "all".
+                actions=None, by="", pi_numbers=None) -> dict:
+    """Append a job to the queue. ``selected_pis`` is a list of PI ids, or "all". The ids are places in the PI
+    Register list, which can be read or imported anew while the job waits; ``pi_numbers`` ({id: PI number})
+    keeps which PIs were meant.
 
     ``skip_login`` selects the login mode for a live desktop run: False = Auto Login (the driver
     logs in itself); True = Manual Login (the user has already signed in and opened the register, so
@@ -143,6 +145,7 @@ def enqueue_job(mode="manual", *, submitted_by="", selected_pis="all", selected_
         "by": by,                                      # who started it; named in the record of ERP actions
         "submitted_by": submitted_by,
         "selected_pis": selected_pis,                  # list[str] | "all"
+        "pi_numbers": pi_numbers or None,              # {id: PI number} as the user saw them
         "selected_rows": selected_rows,                # list[int] | None (live capture mapping)
         "simulate": bool(simulate),
         "skip_login": bool(skip_login),                # True = Manual Login mode (no auto-login)
@@ -164,6 +167,66 @@ def list_queue() -> list:
     jobs = [_read_json(p) for p in glob.glob(os.path.join(QUEUE_DIR, "*.json"))]
     jobs = [j for j in jobs if j]
     return sorted(jobs, key=lambda j: j.get("enqueued", ""))
+
+
+def _bury(job, meta_state="stopped") -> None:
+    """Close the record of a job whose program ended in the middle of it. Only while ``erp.lock`` is held."""
+    job = {**job, "state": "interrupted", "finished": datetime.now().isoformat(timespec="seconds")}
+    if job.get("exec_id"):
+        try:
+            if execlog.read_meta(job["exec_id"], EXEC_ROOT).get("state") in ("running", "paused", "stopping"):
+                execlog.force_state(job["exec_id"], meta_state, INTERRUPTED, root=EXEC_ROOT)
+        except (OSError, ValueError, KeyError):
+            pass
+    _atomic_write(os.path.join(DONE_DIR, job["job_id"] + ".json"), job)
+
+
+INTERRUPTED = "The program was interrupted. What was not finished has to be started again"
+
+
+def clear_interrupted(older_than=600, every_run=False) -> int:
+    """After a crash or a restart of the PC: close the run that was cut off, and take jobs out of the queue that
+    have been waiting without a worker for ``older_than`` seconds. They are not run later by surprise. Returns
+    how many jobs that were. Does nothing while a worker lives. ``every_run``: look at all runs, for the start."""
+    if worker_status().get("state") in ("idle", "busy"):
+        return 0
+    left = [j for j in list_queue() if _waiting_since(j) >= older_than]
+    if not (left or read_running() or every_run):
+        return 0
+    n = 0
+    with _OneAtATime() as mine:
+        if not mine:
+            return 0
+        job = read_running()
+        if job and job.get("job_id"):
+            _bury(job)
+            n += 1
+        try:
+            os.remove(RUNNING)
+        except OSError:
+            pass
+        for job in left:
+            try:
+                os.remove(os.path.join(QUEUE_DIR, job["job_id"] + ".json"))
+            except OSError:
+                continue
+            _bury(job)
+            n += 1
+        if every_run and os.path.isdir(EXEC_ROOT):
+            for d in os.scandir(EXEC_ROOT):
+                try:
+                    if execlog.read_meta(d.name, EXEC_ROOT).get("state") in ("running", "paused", "stopping"):
+                        execlog.force_state(d.name, "stopped", INTERRUPTED, root=EXEC_ROOT)
+                except (OSError, ValueError, KeyError):
+                    continue
+    return n
+
+
+def _waiting_since(job) -> float:
+    try:
+        return (datetime.now() - datetime.fromisoformat(job["enqueued"])).total_seconds()
+    except (KeyError, TypeError, ValueError):
+        return float("inf")
 
 
 def drop_batch(batch) -> int:
@@ -664,6 +727,25 @@ def _retry_target(row, settings) -> dict:
             "row": int(rec.row_index or 0) if rec else 0, "label": int(m.group(1)) if m else 1}
 
 
+def _chosen(pid, number, by_id, records, erp_cfg):
+    """The record of a selected PI in the list as it is now, or a plan entry of its own when it is not there.
+    The PI number decides: the same id can be another PI by now."""
+    from .parse.normalize import normalize_pi_number as norm
+    r, number = by_id.get(pid), str(number or "").strip()
+    if not number:                                  # a job that does not say which PI was meant
+        return r or {"id": pid, "pi_number": str(pid), "row": 0, "label": 1,
+                     "error": "This PI is no longer in the PI Register list. Fetch or import the list and select it again"}
+    if r is not None and norm(r.pi_number) == norm(number):
+        return r
+    r = next((x for x in records if norm(x.pi_number) == norm(number)), None)
+    if r is not None:
+        return r
+    entry = {"id": pid, "pi_number": number, "row": 0, "label": 1}
+    if not (erp_cfg.get("capture") or {}).get("target_by_number", True):
+        entry["error"] = "This PI is no longer in the PI Register list. Fetch or import the list and select it again"
+    return entry                                    # it is searched in the ERP by its number
+
+
 def _mk_cb(log, pi: str = None, failures: list = None):
     """Route a capture ``status_cb(**k)`` into the execution log as real events. A call carrying
     ``step``/``state`` reports a processing stage of the PI being captured."""
@@ -730,10 +812,15 @@ def _desktop_prepare(job, log, settings, grid=None):
                     "no PIs captured")
         return []
     by_id = {getattr(r, "id", None): r for r in records}
-    sel = job.get("selected_pis", "all")
-    chosen = records if sel == "all" else [by_id[i] for i in sel if i in by_id]
+    sel, meant = job.get("selected_pis", "all"), job.get("pi_numbers") or {}
+    if sel == "all" and meant:
+        sel = list(meant)
+    chosen = records if sel == "all" else [_chosen(i, meant.get(i), by_id, records, erp_cfg) for i in dict.fromkeys(sel)]
     plan = []
     for r in chosen:
+        if isinstance(r, dict):                     # not in the list any more
+            plan.append(r)
+            continue
         ri = getattr(r, "row_index", None)
         if ri is None:
             continue
@@ -801,6 +888,8 @@ def _process_pi_live(item, settings, cap_dir, cfg, log):
     label = item.get("pi_number") or item.get("id")
     log.start_pi(item.get("id"))
     log.info("capture", f"{label} processing started", pi=label)
+    if item.get("error"):
+        return _pi_error_result(log, label, item["error"], mark_processing=True, extra={"capture_failed": True})
     pair, failures = None, []
 
     def _attempt():
@@ -1036,7 +1125,9 @@ def process_one(settings=None) -> str:
         q = list_queue()                 # read again: it may have been taken while we waited
         if not q:
             return ""
-        job = q[0]
+        job, dead = q[0], read_running()
+        if dead and dead.get("job_id"):
+            _bury(dead)                  # its program ended in the middle of it: nothing else can hold the lock
         _atomic_write(RUNNING, job)      # first, so that at no moment the job looks as if it were gone
         try:
             try:
@@ -1066,6 +1157,11 @@ def serve(poll_interval=POLL_INTERVAL):
         print("[worker] another worker is already running", flush=True)
         return
     _beat("idle")
+    with _OneAtATime() as mine:
+        dead = read_running()
+        if mine and dead and dead.get("job_id"):
+            _bury(dead)
+            os.remove(RUNNING)
     print(f"[worker] started pid={os.getpid()} root={ROOT}", flush=True)
     while True:
         if read_control().get("command") == "shutdown":

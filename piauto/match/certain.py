@@ -56,6 +56,8 @@ def _amount(erp, att) -> str:
     if got is None or got <= 0:
         return "the total amount could not be read in the supplier PI"
     text = att.raw_text or ""
+    if _EUROPEAN.search(text):
+        return "the PI writes its figures as 1.234,56"
     if any(abs(v - want) < 0.005 for v in figures(_all_text(att))):
         return f"the ERP's amount {want:,.2f} is printed in the supplier PI too"
     amts = [l.amount for l in att.lines]
@@ -80,6 +82,14 @@ def _date(erp, att) -> str:
         return "the PI date could not be read in the supplier PI"
     if want in dates(_all_text(att)):
         return f"the ERP's date {want.isoformat()} is printed in the supplier PI too"
+    found = P.date_captions(att.raw_text or "")
+    backed = got in {d for k, d in found if k != "order"}
+    if any(d is None and (kind == "pi" or kind == "date" and not backed) for kind, d in found):
+        return "a date behind a date caption could not be read"
+    # YKK prints its date behind "ORDER DATE" and once more beside the PI number: that one is the PI date
+    if not backed and got in {d for k, d in found if k == "order"} and sum(
+            N.parse_date(m.group(1)) == got for m in _DATE_LIKE.finditer(att.raw_text or "")) < 2:
+        return "the date read is the order date, not the PI date"
     if (want.year, want.month, want.day) == (got.year, got.day, got.month):
         return "day and month may be swapped"
     if P.extract_pi_date(att.raw_text or "") != got:
@@ -117,6 +127,8 @@ def _number(erp, att) -> str:
         return "the PI number could not be read in the supplier PI"
     if N.pi_number_in_text(erp.pi_number, att.second_text):
         return "the second reader finds the ERP's PI number in the PI"
+    if N.pi_number_in_text(erp.pi_number, att.raw_text):
+        return "the ERP's PI number is printed in the supplier PI too"
     return f"'{att.pi_number}' stands behind a general reference caption, not a PI number caption" if att.number_guess else ""
 
 
@@ -129,6 +141,59 @@ def _erp_doubt(key, erp) -> str:
           "pi_date": lambda: erp.pi_date in dates(text), "pi_number": lambda: N.compact(erp.pi_number) in N.compact(text),
           "supplier_name": lambda: N.compact(erp.supplier_name) in N.compact(text)}.get(key, lambda: True)()
     return "" if ok else "two readers of the ERP Preview do not agree on the ERP's value"
+
+
+# written in capitals or as a sign; "Tk" of a bank line does not stand beside the PI's own figures
+_FOREIGN = re.compile(r"(?<![A-Za-z])(?:EURO?S?|GBP|JPY|HKD|SGD|CNY|RMB|INR|PKR|LKR|THB|VND|KRW|CHF|AUD|CAD|TWD|NTD|MYR|IDR|AED|"
+                      r"SEK|DKK|NOK|PLN|BDT|TK)(?![A-Za-z])|HK\s*\$|NT\s*\$|(?<![UA-Z])S\$|[€£¥৳₹]")
+_DOLLAR = re.compile(r"(?i)\bUSD?\b|US\s*\$|(?<![A-Za-z])\$|\bdollars?\b")
+_EUROPEAN = re.compile(r"(?<![\d.,])\d{1,3}(?:\.\d{3})+,\d{2}(?!\d)")
+
+
+def _foreign_row(att) -> str:
+    """The row that gives the PI's total or a line amount in another currency than US dollars, or ''."""
+    own = [v for v in [att.total_amount, *(l.amount for l in att.lines)] if v]
+    for row in (att.raw_text or "").splitlines():
+        if len(row) < 200 and _FOREIGN.search(row) and not _DOLLAR.search(row) and any(
+                abs(v - x) < 0.005 for v in figures(row) for x in own):
+            return row.strip()[:60]
+    return ""
+
+
+def _matched_amount(erp, att) -> str:
+    row = _foreign_row(att) if (erp.currency or "USD").upper() == "USD" else ""
+    return f"the PI gives it in another currency (\"{row}\")" if row else ""
+
+
+def _matched_date(erp, att) -> str:
+    found = P.date_captions(att.raw_text or "")
+    if any(kind == "pi" and d is None for kind, d in found) and att.pi_date not in {d for k, d in found if k != "order"}:
+        return "the date behind the PI date caption could not be read; the one that matches is an order date"
+    return ""
+
+
+def _matched_supplier(erp, att) -> str:
+    name, text = erp.supplier_name, att.raw_text or ""
+    if N.supplier_in_text(name, P.issuer_part(text)):
+        return ""
+    issuer = P.extract_supplier_name(text)
+    if issuer and not N.supplier_names_match(name, issuer, exact=True):
+        return f"the PI seems to be issued by '{issuer}'"
+    if (att.supplier_name and not N.supplier_names_match(name, att.supplier_name, exact=True)
+            and not N.supplier_in_text(name, text)):
+        return f"'{att.supplier_name}' is written differently from '{name}'"
+    return ""
+
+
+def look_again(erp, att, field_results) -> None:
+    """What matched in a typed document, but not for certain: a Manual Review instead of a pass."""
+    for f in field_results:
+        test = {"total_amount": _matched_amount, "pi_date": _matched_date, "supplier_name": _matched_supplier}.get(f.field_key)
+        if test and f.matched and (f.checked or f.mandatory) and not f.unclear:
+            why = test(erp, att)
+            if why:
+                f.matched, f.unclear, f.say = False, True, None
+                f.note = f"{f.label}: not certain, {why}."
 
 
 _CHECKS = {"total_amount": ("total_amount", _amount), "pi_date": ("pi_date", _date), "supplier_name": ("supplier_name", _supplier),

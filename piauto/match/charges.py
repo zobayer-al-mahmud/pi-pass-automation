@@ -22,7 +22,11 @@ ROUNDING = 1.0                  # an adjustment below this is rounding ("PI Adju
 # "Less" is not a discount word: "Tolerance 5% (more or less)", and "S/LESS" is a sleeveless style.
 _DISCOUNT = re.compile(r"(?i)\b(?:discount|rebate)\b")
 # a condition that mentions a discount, not one that was given
-_CONDITION = re.compile(r"(?i)\b(?:if|within|unless|overdue|interest|subject\s+to|may|will|shall|no|not|without)\b")
+_CONDITION = re.compile(r"(?i)\b(?:if|within|unless|overdue|interest|subject\s+to|may|will|shall|no(?!\W{0,3}\d)|not|without)\b")
+# what is really asked for, when it stands below the total: "Net Payable USD 1,035.00"
+_PAYABLE = re.compile(r"(?i)\b(?:net|total|grand|amount|balance)\b[^\n\d]{0,20}\bpayable\b|\bpayable\s+amount\b|"
+                      r"\bnet\s+(?:amount|total|value)\b|\b(?:balance|amount)\s+due\b")
+_MONEY = re.compile(r"(?<![\d.,])\d[\d,]*\.\d{2}(?!\d)")
 _PCT = re.compile(r"(\d{1,3}(?:\.\d+)?)\s*%")
 _FIGURE = re.compile(r"(?<![\d.,])(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?![\d%]|\.\d|\s*%)")
 # "Freight 0.03/y", and "FREIGHT CHARGE  0.090" in the unit price column
@@ -97,6 +101,12 @@ def read(doc) -> Money:
                         f"explains the difference of {gap:+,.2f}")
         return m
 
+    below = _asked_below(doc.raw_text, total, slack)
+    if below:
+        m.doubts.append(f"the total says {total:,.2f}, but below it stands \"{below}\"")
+    if found >= ROUNDING and not m.beside and any(_printed(total + s * found, doc.raw_text) for s in (1, -1)):
+        m.doubts.append(f"{found:,.2f} is printed beside the total of {total:,.2f}, and so is the total with it")
+
     off = -m.beside if m.beside < 0 else 0.0
     if rows and not off:
         m.doubts.append("a discount is printed (" + rows[0][0][:60] + ") but the total does not take it off")
@@ -114,6 +124,23 @@ def read(doc) -> Money:
                 m.doubts.append(f"freight of {next(iter(each)):g} on a quantity of {quantities[0]:,.2f} is "
                                 f"{want:,.2f}, but {m.beside:,.2f} is charged")
     return m
+
+
+def _asked_below(text, total, slack) -> str:
+    """The row that asks for another amount than the total, or ''."""
+    for raw in str(text or "").splitlines():
+        row = raw.strip()
+        if len(row) <= 120 and _PAYABLE.search(row):
+            asked = [float(x.replace(",", "")) for x in _MONEY.findall(row)]
+            if asked and all(abs(v - total) > slack for v in asked):
+                return row[:60]
+    return ""
+
+
+def _rate_fits(m) -> bool:
+    """The one rate printed is the one that gives the discount taken off, not a term of payment."""
+    return bool(m.goods and m.beside and m.beside < 0
+                and abs(m.goods * m.rates[0] / 100 + m.beside) <= max(0.1, 0.005 * -m.beside))
 
 
 @dataclass
@@ -137,6 +164,8 @@ def compare(erp, att, e: Money, a: Money, tol: float) -> Verdict:
         return Verdict(True, note="No discount or charge is printed on either document.")
     if len(e.rates) == len(a.rates) == 1 and abs(e.rates[0] - a.rates[0]) > 0.005:
         er, ar = f"{e.rates[0]:g}%", f"{a.rates[0]:g}%"
+        if not _rate_fits(a):
+            return doubt(f"the discount rate reads {er} in the ERP and {ar} in the PI, but the PI does not take off {ar}")
         if att.ocr:
             return doubt(f"the discount rate reads {er} in the ERP and {ar} in this scan")
         return Verdict(False, note=f"Discount rate: ERP {er}, PI {ar}. Please correct.", say=(er, ar))

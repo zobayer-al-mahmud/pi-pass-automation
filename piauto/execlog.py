@@ -591,6 +591,8 @@ class ExecutionLog:
 
 # --- readers (used by the Flask thin client) ---------------------------------
 def _exec_dir(exec_id: str, root: str = EXEC_ROOT) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", str(exec_id or "")):      # never a path to somewhere else
+        raise ValueError("not the id of a run")
     return os.path.join(root, exec_id)
 
 
@@ -603,6 +605,7 @@ def force_state(exec_id: str, state: str = "stopped", message: str = "",
     meta = read_meta(exec_id, root)
     meta["state"] = state
     meta["finished"] = _now_iso()
+    meta.pop("acting", None)
     if message:
         meta["message"] = message
     meta.setdefault("counts", {})["processing"] = None

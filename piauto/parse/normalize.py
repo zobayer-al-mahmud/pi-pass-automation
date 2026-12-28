@@ -51,12 +51,13 @@ _CURRENCY_MAP = {
     "EUR": "EUR", "€": "EUR", "EURO": "EUR", "EUROS": "EUR",
     "GBP": "GBP", "£": "GBP", "POUND": "GBP", "POUNDS": "GBP",
     "CNY": "CNY", "RMB": "CNY", "YUAN": "CNY", "¥": "CNY",
-    "INR": "INR", "RS": "INR", "RS.": "INR", "RUPEE": "INR", "RUPEES": "INR", "₹": "INR",
+    **{c: c for c in ("JPY", "HKD", "SGD", "PKR", "LKR", "THB", "VND", "KRW", "CHF", "AUD", "TWD", "MYR", "IDR", "AED")},
+    "HK$": "HKD", "INR": "INR", "RS": "INR", "RS.": "INR", "RUPEE": "INR", "RUPEES": "INR", "₹": "INR",
 }
 # Word-like currency tokens require word boundaries so "TK" does NOT match inside "TKT.NO.",
 # and "RS" not inside a part code. Symbols are matched separately (boundaries don't apply).
 _CURRENCY_WORD_RE = re.compile(
-    r"(?i)(?<![A-Za-z])(US\s*\$|USD|BDT|EUR(?:OS?)?|GBP|CNY|RMB|YUAN|INR|DOLLARS?|TAKA|POUNDS?"
+    r"(?i)(?<![A-Za-z])(US\s*\$|HK\s*\$|USD|JPY|HKD|SGD|PKR|LKR|THB|VND|KRW|CHF|AUD|TWD|MYR|IDR|AED|BDT|EUR(?:OS?)?|GBP|CNY|RMB|YUAN|INR|DOLLARS?|TAKA|POUNDS?"
     r"|RUPEES?|TK|RS)(?![A-Za-z])")
 _CURRENCY_SYM_RE = re.compile(r"[€£¥৳₹]")   # $ excluded: too noisy alone; "US$" handled above
 
@@ -664,6 +665,7 @@ _ITEM_KINDS = {k: re.compile(r"(?i)" + p) for k, p in {
 def item_kinds(text) -> set:
     # "Used :At fly" / "Used :bobbin" says where the item goes, not what it is
     s = re.sub(r"(?is)\bused\s*:.*", "", str(text or ""))
+    s = re.sub(r"(?i)(?:/|\bper\b|\d)\s*cartons?\b", " ", s)      # "12 CONE/CARTON" is how it is packed
     return {k for k, rx in _ITEM_KINDS.items() if rx.search(s)}
 
 
@@ -762,8 +764,8 @@ def _initials_pattern(name):
     return re.compile(rf"(?i)\b{m.group(1)}[a-z]{{2,}}\s*(?:&|and)\s*{m.group(2)}[a-z]{{2,}}\b") if m else None
 
 
-def supplier_names_match(a: str, b: str) -> bool:
-    """The same company: every distinctive word of one name is in the other. Shared generic words
+def supplier_names_match(a: str, b: str, exact: bool = False) -> bool:
+    """``exact``: without tolerance for a misread letter. The same company: every distinctive word of one name is in the other. Shared generic words
     prove nothing (COATS BANGLADESH LTD is not AMANN BANGLADESH LTD)."""
     for x, y in ((a, b), (b, a)):
         ini = _initials_pattern(x)
@@ -785,7 +787,7 @@ def supplier_names_match(a: str, b: str) -> bool:
     short, long_ = sorted((ta, tb), key=len)
 
     def has(t):          # tolerate one misread letter in a longer word
-        return any(t == u or (len(t) > 4 and abs(len(t) - len(u)) < 3
+        return any(t == u or t.rstrip("s") == u.rstrip("s") or (not exact and len(t) > 4 and abs(len(t) - len(u)) < 3
                               and SequenceMatcher(None, t, u).ratio() >= 0.85) for u in long_)
     return all(has(t) for t in short) and any(len(t) > 2 for t in short)
 

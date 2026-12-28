@@ -37,6 +37,8 @@ A PI is **PASSED when all seven criteria match**, verified in this order. Nothin
   discount, freight per unit gives the freight. If not, it is a Manual Review, also when both documents agree.
 - **SEND BACK** only for a difference the document itself proves (`piauto/match/certain.py` for typed documents,
   `piauto/match/scancheck.py` for scans), with a remark naming the field and both values.
+- **MANUAL REVIEW** also when another amount is asked for below the total ("Net Payable"), the total stands in another currency,
+  the PI date cannot be read beside another date, figures are written as 1.234,56, or another company seems to have issued the PI.
 - **MANUAL REVIEW** for everything that is missing, ambiguous or read with doubt. Such a PI is never passed or sent back
   by the bot.
 - **Ignored:** quantity, unit, unit price, currency as a field of its own, HS code and the fabric specs
@@ -151,6 +153,10 @@ holds the salted password hashes and the session key — it is git-ignored, and 
 
 *Light mode / Dark mode* at the bottom of the menu (and on the sign-in page) switches the colours; each browser remembers its choice.
 
+**Production mode** (environment variable `PIAUTO_PRODUCTION=1`): the demo register, the fixture driver and simulated runs are
+refused and hidden, and the first password has to be changed at sign-in. In every mode the panel refuses changes that come from
+another site, and stops sign-in attempts for 5 minutes after 10 wrong passwords from one address.
+
 ### Admin accounts
 
 Under *Accounts* any signed-in admin can create accounts, reset the password of another account, and disable, enable or
@@ -185,7 +191,14 @@ or look again at an older PI, check it again; that downloads its documents anew.
   and the waiting PIs are kept. *Resume* goes on only when the ERP is signed in and shows the PI Register.
 - **Retries:** a check that failed, and an action that failed, are each tried once more after all the PIs of the run.
   Both can also be retried by hand in *Per-PI status*.
-- Nothing starts by itself: every run is started by a person in the panel.
+- Nothing starts by itself: every run is started by a person in the panel. Runs that were still waiting when the PC or the
+  program stopped are closed as interrupted, not run later. A run that was cut off is closed the same way and can be followed up.
+- **Switching OFF works at once:** also during a pause, while the ERP waits for the login, and up to the moment before Save.
+- **A run keeps the PI numbers that were selected.** Importing or fetching a new register list while it waits, or a *Rerun* of an
+  older run, never changes which PIs are checked.
+- **Before Save, every digit of the remark is compared** with what the ERP shows. After a new login, a PI missing from the
+  register counts as done only when the register shows the *PI Submitted* list.
+- An older result is not used for an action once a newer check of that PI has failed.
 
 Code: `piauto/erpactions.py` (who gets what, when), `piauto/actions.py` (the rules and the record),
 `piauto/erp/approve.py` (the clicks), `piauto/control.py` and `piauto/erp/capture.py` (pause and session).

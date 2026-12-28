@@ -36,6 +36,7 @@ BOX = {
     "records": (107, 786, 163, 808),    # "Total record"
     "amount": (315, 258, 402, 279),     # PI Value, first row
     "status": (971, 259, 1048, 280),    # PI Status, first row
+    "filter": (938, 178, 1026, 198),    # which list the register shows: "PI Submitted..."
     "window": (306, 213, 402, 234),     # title of the approval window
     "submitted": (312, 257, 810, 277),  # "PI Submitted By Dated-... by ..."
     "task": (438, 357, 738, 373),
@@ -81,6 +82,24 @@ def same_text(want, shown) -> bool:
         return False
     same = sum(m.size for m in SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks())
     return same >= 0.92 * len(b) and SequenceMatcher(None, a[:12], b[:12]).ratio() >= 0.75
+
+
+def same_figures(want, shown) -> bool:
+    """Every digit of ``want`` that is in view stands in ``shown`` at its place, and no other digit does. A key
+    that was dropped or typed twice must not give the merchant another amount or date."""
+    def signs(t):
+        return [(re.sub("[IL|!]", "1", c.upper()).replace("O", "0"), c.isdigit()) for c in t or ""
+                if re.match(r"[A-Za-z0-9|!]", c)]
+    a, b = signs(want), signs(shown)
+    same = [m for m in SequenceMatcher(None, "".join(c for c, _ in a), "".join(c for c, _ in b),
+                                       autojunk=False).get_matching_blocks() if m.size]
+    if not same:
+        return False
+    in_a = {i for m in same for i in range(m.a, m.a + m.size)}
+    in_b = {i for m in same for i in range(m.b, m.b + m.size)}
+    end = max(in_a) if len(b) < 0.9 * len(a) else len(a) - 1            # a long remark is cut off by the box
+    return (all(i in in_a for i, (_, digit) in enumerate(a) if digit and i <= end)
+            and all(i in in_b for i, (_, digit) in enumerate(b) if digit))
 
 
 def _written(shown) -> str:
@@ -285,7 +304,11 @@ def act(action, pi_number, amount, remark="", *, settings=None, note=None, savin
             time.sleep(0.8)
             if until(lambda: re.fullmatch(r"[1-9]\d*", read("records") or ""), wait["search"]):
                 shot("after_save")
-                return "No longer in the list of submitted PIs"
+                # After a new login the register opens with another list, in which the PI is missing for another reason.
+                if until(lambda: re.search(r"Submit", read("filter") or "", re.I), 6.0):
+                    return "No longer in the list of submitted PIs"
+                raise Unconfirmed("Save was pressed before. The PI Register does not show the list of submitted PIs now, "
+                                  "so the result cannot be confirmed. Choose \"PI Submitted By\" there and press Retry")
             shot("after_save")
             raise Unconfirmed("Save was pressed before, and the PI Register shows no PI at all, so the result cannot be "
                               "confirmed. Check the filter of the PI Register")
@@ -337,7 +360,9 @@ def act(action, pi_number, amount, remark="", *, settings=None, note=None, savin
     if action == SEND_BACK:
         note("Writing the remark")
         hands.fill(*at("remark"), remark, wipe=5, interval=0.02)
-        if not until(lambda: same_text(remark, read("remark", 6)), 5.0, 0.8):
+        def as_written():
+            return any(same_text(remark, t) and same_figures(remark, t) for t in (read("remark", 6), read("remark", 4)))
+        if not until(as_written, 5.0, 0.8):
             give_up("The remark in the ERP does not read as it was written")
 
     # 4. everything once more, then Save, once
@@ -360,7 +385,7 @@ def act(action, pi_number, amount, remark="", *, settings=None, note=None, savin
         shot("after_save")                                   # never answer a question we have not seen
         raise Message("The ERP shows a message after Save. Read and answer it in the ERP")
     search()
-    seen, result = 0, ""
+    seen, result, twice = 0, "", False
     end = time.time() + wait["result"]
     while time.time() < end:
         records, number, status = read("records") or "", read("number") or "", (read("status") or "").strip()
@@ -372,6 +397,10 @@ def act(action, pi_number, amount, remark="", *, settings=None, note=None, savin
             now = ""
         seen = seen + 1 if now and now == result else int(bool(now))
         result = now
+        if seen >= 3 and result.startswith("No longer") and not twice:
+            search()                                         # typed anew: a lost key also gives an empty list
+            seen, result, twice = 0, "", True
+            continue
         if seen >= 3:                                        # not just a moment while the list is redrawn
             shot("after_save")
             return result

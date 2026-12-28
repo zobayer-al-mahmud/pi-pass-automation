@@ -13,15 +13,18 @@ import argparse
 import functools
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
 import threading
 import time
 import uuid
+from urllib.parse import urlsplit
 
 from flask import (Flask, jsonify, request, session, redirect, url_for,
                    render_template, Response, abort, send_from_directory)
+from flask.sessions import SecureCookieSessionInterface
 
 from . import accounts
 from . import config_store as cs
@@ -45,6 +48,18 @@ app = Flask(__name__, template_folder="templates", static_folder="static")
 # criteria are verified in (and shuffle the Fields table in the UI).
 app.json.sort_keys = False
 app.config["SECRET_KEY"] = accounts.secret_key()
+# Browsers send the cookies of one address to every port, so other applications on the same address must
+# not use the same name.
+app.config.update(SESSION_COOKIE_NAME="piauto_session", SESSION_COOKIE_SAMESITE="Lax",
+                  MAX_CONTENT_LENGTH=64 * 1024 * 1024)
+
+
+class _Sessions(SecureCookieSessionInterface):
+    def get_cookie_secure(self, app):           # over HTTPS the cookie is for HTTPS only
+        return request.is_secure
+
+
+app.session_interface = _Sessions()
 
 LOG_DIR = os.path.join(cs.ROOT, "logs")
 RUN_LOG = os.path.join(LOG_DIR, "run.jsonl")
@@ -69,6 +84,58 @@ def _read_runlog():
     return rows
 
 
+# --- every request -------------------------------------------------------------
+@app.before_request
+def same_site_only():
+    """A page of another site may not change anything with the user's cookie. Browsers name the page a
+    change comes from in Origin."""
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return None
+    origin = request.headers.get("Origin")
+    if (urlsplit(origin).netloc != request.host if origin is not None
+            else request.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none")):
+        return jsonify({"error": "This request came from another site and was refused."}), 403
+
+
+@app.before_request
+def real_run_only():
+    """A run is named by its id. Anything else in its place could lead to a file somewhere else."""
+    exec_id = (request.view_args or {}).get("exec_id")
+    if exec_id is not None:
+        try:
+            execlog._exec_dir(exec_id)
+        except ValueError:
+            abort(404)
+
+
+def _number(name, default) -> int:
+    try:
+        return int(request.args.get(name, default))
+    except ValueError:
+        abort(400)
+
+
+@app.after_request
+def safe_headers(r):
+    r.headers.setdefault("X-Content-Type-Options", "nosniff")
+    r.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    r.headers.setdefault("Referrer-Policy", "same-origin")
+    return r
+
+
+def not_in_production(fn):
+    """Demo data and simulated runs."""
+    @functools.wraps(fn)
+    def wrap(*a, **k):
+        if cs.production():
+            return jsonify({"error": "Not available in production."}), 404
+        return fn(*a, **k)
+    return wrap
+
+
+NOT_LIVE = "The live ERP is not selected in Settings. Nothing was started."
+
+
 # --- auth --------------------------------------------------------------------
 def login_required(fn):
     """Only for an open session of an active account. Somebody whose password was set by another admin
@@ -81,7 +148,7 @@ def login_required(fn):
             if api:
                 return jsonify({"error": "auth required"}), 401
             return redirect(url_for("login", next=request.path))
-        if account.get("temporary") and request.endpoint not in ("new_password", "api_password"):
+        if _must_choose(account) and request.endpoint not in ("new_password", "api_password"):
             if api:
                 return jsonify({"error": "Choose a new password first."}), 403
             return redirect(url_for("new_password"))
@@ -89,29 +156,62 @@ def login_required(fn):
     return wrap
 
 
+def _must_choose(account) -> bool:
+    """A password set by another admin, and in production also the one that came with the program."""
+    return bool(account.get("temporary") or (cs.production() and account.get("must_change")))
+
+
+_failed: dict = {}                               # address -> times of wrong passwords
+FAILS, FAIL_SECONDS = 10, 300
+
+
+def _too_many(address) -> bool:
+    old = time.time() - FAIL_SECONDS
+    for a in [a for a, times in list(_failed.items()) if times[-1] < old]:
+        _failed.pop(a, None)
+    return sum(t > old for t in _failed.get(address, ())) >= FAILS
+
+
+def _next_page() -> str:
+    """Where to go after signing in: a page of this panel, never another site."""
+    nxt = request.args.get("next") or ""
+    ok = nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt and nxt.isprintable()
+    return nxt if ok else url_for("index")
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
+    first = accounts.default_password_in_use() and not cs.production()
     if request.method == "POST":
-        data = request.form or request.json or {}
+        data = request.form or request.get_json()
+        if not hasattr(data, "get"):
+            abort(400)
+        if _too_many(request.remote_addr):
+            say = "Too many wrong passwords. Wait 5 minutes and try again."
+            return (jsonify({"error": say}) if request.is_json else render_template("login.html", error=say, first=first)), 429
         account = accounts.sign_in(data.get("username"), data.get("password"))
         if account:
             session["user"], session["mark"] = account["username"], account["session"]
             session.permanent = True
-            nxt = request.args.get("next") or url_for("index")
+            _failed.pop(request.remote_addr, None)
+            nxt = _next_page()
             if request.is_json:
                 return jsonify({"ok": True, "next": nxt, "must_change": bool(account.get("must_change"))})
             return redirect(nxt)
+        _failed.setdefault(request.remote_addr, []).append(time.time())
         if request.is_json:
             return jsonify({"error": "invalid credentials"}), 401
-        return render_template("login.html", error="Invalid credentials", first=accounts.default_password_in_use()), 401
-    return render_template("login.html", error=None, first=accounts.default_password_in_use())
+        return render_template("login.html", error="Invalid credentials", first=first), 401
+    return render_template("login.html", error=None, first=first)
 
 
 @app.route("/password")
 @login_required
 def new_password():
     """Where somebody lands who signs in with a password that another admin has set."""
-    return render_template("login.html", change=session["user"], least=accounts.MIN_PASSWORD)
+    account = accounts.signed_in(session["user"], session.get("mark")) or {}
+    return render_template("login.html", change=session["user"], least=accounts.MIN_PASSWORD,
+                           by_admin=account.get("temporary"))
 
 
 @app.route("/logout")
@@ -123,7 +223,7 @@ def logout():
 @app.route("/")
 @login_required
 def index():
-    return render_template("index.html", user=session.get("user"))
+    return render_template("index.html", user=session.get("user"), production=cs.production())
 
 
 # --- helpers -----------------------------------------------------------------
@@ -150,6 +250,7 @@ def _s(v):
 # --- run ---------------------------------------------------------------------
 @app.route("/api/run", methods=["POST"])
 @login_required
+@not_in_production
 def api_run():
     body = request.json or {}
     settings = cs.get_settings()
@@ -249,7 +350,7 @@ def _scan_folder(exec_id, index):
         abort(404)
     if request.args.get("attempt") is not None:
         try:
-            p = p["history"][int(request.args["attempt"])]
+            p = p["history"][_number("attempt", 0)]
         except (KeyError, IndexError, ValueError):
             abort(404)
     folder = os.path.join(execlog.EXEC_ROOT, exec_id, *str(p.get("scan_dir") or "?").split("/"))
@@ -264,7 +365,7 @@ def _evidence_folder(exec_id, index):
     try:
         p = execlog.read_meta(exec_id)["pis"][index]
         if request.args.get("attempt") is not None:
-            p = p["history"][int(request.args["attempt"])]
+            p = p["history"][_number("attempt", 0)]
     except (OSError, ValueError, KeyError, IndexError):
         abort(404)
     folder = os.path.join(execlog.EXEC_ROOT, exec_id, *str(p.get("evidence_dir") or "?").split("/"))
@@ -280,7 +381,7 @@ def api_pi_evidence(exec_id, index):
     from ..report import evidence_page
     with open(os.path.join(_evidence_folder(exec_id, index), "evidence.json"), encoding="utf-8") as f:
         rec = json.load(f)
-    q = f"?attempt={int(request.args['attempt'])}" if request.args.get("attempt") is not None else ""
+    q = f"?attempt={_number("attempt", 0)}" if request.args.get("attempt") is not None else ""
     return Response(evidence_page(rec, lambda name: f"evidence/{name}{q}"), mimetype="text/html")
 
 
@@ -302,7 +403,7 @@ def api_pi_scan(exec_id, index):
     from ..report import scan_page
     with open(os.path.join(_scan_folder(exec_id, index), "ocr.json"), encoding="utf-8") as f:
         rec = json.load(f)
-    q = f"?attempt={int(request.args['attempt'])}" if request.args.get("attempt") is not None else ""
+    q = f"?attempt={_number("attempt", 0)}" if request.args.get("attempt") is not None else ""
     return Response(scan_page(rec, lambda name: f"scan/{name}{q}"), mimetype="text/html")
 
 
@@ -378,6 +479,8 @@ def api_erp_autorun():
     if not os.path.exists(script):
         return jsonify({"error": "autorun.py not found"}), 500
     flags = []
+    if body.get("simulate") and cs.production():
+        return jsonify({"error": "Not available in production."}), 404
     if body.get("simulate"):
         flags.append("--simulate")
     if body.get("skip_login"):
@@ -525,6 +628,8 @@ def api_pis_fetch():
     default_strategy = erp.get("grid_strategy") or ("auto" if driver == "desktop" else "fixture")
     strategy = body.get("strategy") or default_strategy
     submitted_by = body.get("submitted_by", (s.get("run", {}) or {}).get("submitted_by", ""))
+    if cs.production() and strategy in ("fixture", "captured"):
+        return jsonify({"error": NOT_LIVE}), 409
     try:
         records = grid.list_submitted_pis(settings=s, strategy=strategy)
     except Exception as e:
@@ -575,6 +680,7 @@ def api_pis_list():
 def api_jobs():
     if request.method == "POST":
         body = request.json or {}
+        wk.clear_interrupted()
         selected = body.get("selected_pis", "all")
         if isinstance(selected, list) and not selected:
             return jsonify({"error": "No PIs selected."}), 400
@@ -595,6 +701,8 @@ def api_jobs():
         # already-captured pairs. So until the Reports URL is captured live, jobs stay safe/simulated.
         live = bool(erp.get("background") and erp.get("report_url_template")) or driver == "desktop"
         simulate = bool(body.get("simulate", not live))
+        if simulate and cs.production():
+            return jsonify({"error": NOT_LIVE}), 409
         # Login mode (both feed the SAME engine): "manual" (default) => the user has already signed
         # in and opened the register, so skip auto-login and start from that ready state; "auto"
         # => the desktop driver logs in itself. Honored only on a live desktop run.
@@ -603,6 +711,7 @@ def api_jobs():
         job = wk.enqueue_job("manual", submitted_by=body.get("submitted_by", ""),
                              selected_pis=selected, selected_rows=body.get("selected_rows"), simulate=simulate,
                              skip_login=skip_login, by=session.get("user") or "",
+                             pi_numbers=_meant(selected, body.get("pi_numbers")),
                              title=body.get("title", "Manual run (%s login)" % login_mode))
         detail = _kick_worker(simulate, s)
         if skipped:
@@ -610,6 +719,16 @@ def api_jobs():
         return jsonify({"job": job, "detail": detail})
     return jsonify({"queue": wk.list_queue(), "running": wk.read_running(),
                     "done": wk.list_done(20)})
+
+
+def _meant(selected, shown) -> dict:
+    """{id: PI number} of the selected rows, as the page showed them or else as the list is now."""
+    now = {r.get("id"): r.get("pi_number") for r in grid.read_cached()}
+    if selected == "all":
+        return {i: n for i, n in now.items() if i and n}
+    shown = shown if isinstance(shown, dict) else {}
+    both = {i: shown.get(i) if isinstance(shown.get(i), str) else now.get(i) for i in selected}
+    return {i: n for i, n in both.items() if n}
 
 
 _RETRY_LOCK = threading.Lock()
@@ -621,6 +740,7 @@ def api_pi_retry():
     """Check failed PIs again: one ({"exec_id", "index"}) or several ({"items": [...]}), one after
     the other. Read-only on the ERP, like every other check."""
     body = request.json or {}
+    wk.clear_interrupted()
     _refresh_worker()
     if "items" not in body:
         job, error, code = _queue_retry(body.get("exec_id"), body.get("index"))
@@ -659,6 +779,8 @@ def _queue_retry(exec_id, index, batch=None):
         return None, f"{pi} has no failed check to retry.", 409
     s = cs.get_settings()
     simulate = bool(meta.get("simulate")) or (s.get("run", {}) or {}).get("erp_driver") != "desktop"
+    if simulate and cs.production():
+        return None, NOT_LIVE, 409
     with _RETRY_LOCK:                                # two clicks at once must queue one retry
         if wk.retry_pending(pi):
             return None, f"{pi} is already being checked.", 409
@@ -680,11 +802,20 @@ def api_jobs_control():
             meta = execlog.read_meta(src)
         except Exception:
             return jsonify({"error": "execution not found"}), 404
-        sel = meta.get("selected") or "all"
+        wk.clear_interrupted()
+        # the PIs of that run, by number: the list may have changed since
+        numbers = {p["id"]: p["pi_number"] for p in meta.get("pis", []) if p.get("id") and p.get("pi_number")}
+        sel = list(numbers) or meta.get("selected") or "all"
+        busy = wk.active_ids()
+        if "*" in busy or (sel == "all" and busy) or (sel != "all" and busy & set(sel)):
+            return jsonify({"error": "These PIs are already queued or being processed."}), 409
         s = cs.get_settings()
         simulate = (s.get("run", {}) or {}).get("erp_driver") != "desktop"
+        if simulate and cs.production():
+            return jsonify({"error": NOT_LIVE}), 409
         job = wk.enqueue_job("manual", submitted_by=meta.get("submitted_by", ""),
                              selected_pis=sel or "all", simulate=simulate, source_exec=src, by=session.get("user") or "",
+                             pi_numbers=numbers,
                              title=f"Rerun of {src}")
         detail = _kick_worker(simulate, s)
         return jsonify({"job": job, "detail": detail})
@@ -779,6 +910,7 @@ def api_actions_confirm():
         return jsonify({"error": "The live ERP is not selected in Settings."}), 409
     if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
         return jsonify({"error": "No PIs were confirmed."}), 400
+    wk.clear_interrupted()
     with _RETRY_LOCK:                                # two clicks at once must queue one job
         try:
             if exec_id != os.path.basename(exec_id):
@@ -831,6 +963,7 @@ def api_actions_retry():
         return jsonify({"error": "Automated PI actions are OFF. Switch them ON first."}), 409
     if (cs.get_settings().get("run", {}) or {}).get("erp_driver") != "desktop":
         return jsonify({"error": "The live ERP is not selected in Settings."}), 409
+    wk.clear_interrupted()
     with _RETRY_LOCK:                                # two clicks at once must queue one retry
         try:
             if exec_id != os.path.basename(exec_id) or type(index) is not int or index < 0:
@@ -902,7 +1035,8 @@ def _stop_run(run) -> dict:
         killed = kill_matching("piauto.worker")
     release_modifier_keys()
     try:
-        execlog.force_state(run["exec_id"], "stopped", "Stopped by user")
+        if run.get("exec_id"):                         # it may not have come that far
+            execlog.force_state(run["exec_id"], "stopped", "Stopped by user")
     except (OSError, ValueError, KeyError):
         pass
     for p in (wk.RUNNING, wk.CONTROL):                 # clear stale state so the fresh worker is clean
@@ -924,7 +1058,7 @@ def api_worker_status():
 @app.route("/api/executions")
 @login_required
 def api_executions():
-    return jsonify(execlog.list_executions(limit=int(request.args.get("limit", 100))))
+    return jsonify(execlog.list_executions(limit=_number("limit", 100)))
 
 
 @app.route("/api/executions/<exec_id>")
@@ -934,7 +1068,7 @@ def api_execution(exec_id):
         meta = execlog.read_meta(exec_id)
     except Exception:
         return jsonify({"error": "execution not found"}), 404
-    since = int(request.args.get("since", 0))
+    since = _number("since", 0)
     return jsonify({"meta": meta, "events": execlog.read_events(exec_id, since_seq=since)})
 
 
@@ -942,7 +1076,7 @@ def api_execution(exec_id):
 @login_required
 def api_execution_events(exec_id):
     """Polling fallback for the log/dashboard when SSE is unavailable."""
-    since = int(request.args.get("since", 0))
+    since = _number("since", 0)
     try:
         meta = execlog.read_meta(exec_id)
     except Exception:
@@ -964,7 +1098,7 @@ def api_stream(exec_id=None):
     """Server-Sent Events: push every new backend event (and a meta snapshot) live, no polling.
     ``since`` lets a reconnecting client (page refresh) resume with no loss or duplication."""
     exec_id = exec_id or _active_exec_id()
-    since = int(request.args.get("since", 0))
+    since = _number("since", 0)
     who = session.get("user"), session.get("mark")
 
     def gen():
@@ -1120,7 +1254,7 @@ def api_report_info():
 @app.route("/api/runs")
 @login_required
 def api_runs():
-    limit = int(request.args.get("limit", 200))
+    limit = _number("limit", 200)
     rows = []
     if os.path.exists(RUN_LOG):
         import json
@@ -1150,6 +1284,11 @@ def api_checklist():
 @login_required
 def api_suppliers():
     if request.method == "POST":
+        for p in (request.json or {}).get("profiles") or []:
+            try:
+                re.compile(str(p.get("match") or ""))
+            except re.error as e:                # it would end every check with an error
+                return jsonify({"error": f"The pattern {p.get('match')!r} is not valid: {e}"}), 400
         cs.write_yaml(cs.SUPPLIERS, request.json,
                       header="# Supplier profiles (regex match + rate basis) — managed by the panel.")
         return jsonify({"ok": True})
@@ -1160,13 +1299,20 @@ def api_suppliers():
 @login_required
 def api_settings():
     if request.method == "POST":
-        cs.save_settings(request.json)
+        new = request.get_json()
+        if not isinstance(new, dict):
+            abort(400)
+        if cs.production():                      # the demo cannot be switched on by a request either
+            now = (cs.get_settings().get("run") or {}).get("erp_driver")
+            new["run"] = {**(new.get("run") or {}), "erp_driver": now}
+        cs.save_settings(new)
         return jsonify({"ok": True})
     return jsonify(cs.get_settings())
 
 
 @app.route("/api/register", methods=["GET", "POST"])
 @login_required
+@not_in_production
 def api_register():
     path = cs.register_path()
     if request.method == "POST":
@@ -1267,6 +1413,9 @@ def main(argv=None):
     args = p.parse_args(argv)
     print(f"\n  P.I Pass Automation — superadmin panel")
     print(f"  Open http://{args.host}:{args.port}   (default login: admin / admin)\n")
+    left = wk.clear_interrupted(older_than=60, every_run=True)
+    if left:
+        print(f"[panel] {left} interrupted job(s) closed; they are not started again by themselves", flush=True)
     documents.start()                        # downloaded Previews and attachments older than 7 days
     # threaded=True so a live SSE stream (the live dashboard/logs) doesn't block other requests.
     app.run(host=args.host, port=args.port, debug=args.debug, threaded=True)

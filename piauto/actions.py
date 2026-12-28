@@ -121,10 +121,10 @@ def to_csv(rows) -> str:
 
 # --- the decision --------------------------------------------------------------------------------
 def _latest(root) -> dict:
-    """{PI number: (exec_id, index)} of the newest live check of every PI."""
+    """{PI number: (exec_id, index)} of the newest live check of every PI, also one that did not finish."""
     from . import dashboard
     return {norm(r["pi_number"]): (r["exec_id"], r["index"])
-            for r in dashboard.build([], root=root)["records"]}
+            for r in dashboard.build([], root=root, newest=True)["records"]}
 
 
 def _unsure(p: dict) -> str:

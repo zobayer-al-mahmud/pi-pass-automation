@@ -51,13 +51,13 @@ def load_supplier_profiles():
 SUPPLIER_PROFILES = load_supplier_profiles()
 
 _GRAND_TOTAL_PATS = [
-    re.compile(r"(?i)grand\s*total\s*[:\-]?\s*(?:us\$|usd|\$)?\s*([\d,]+\.\d{2})"),
-    re.compile(r"(?i)sales\s+amount.*?(?:us\s*dollar|usd|\$)\s*([\d,]+\.\d{2})"),
+    re.compile(r"(?i)grand\s*total\s*[:\-]?\s*(?:us\$|usd|\$)?\s*([\d,]+\.\d{2})(?=0?(?!\d|,\d))"),
+    re.compile(r"(?i)sales\s+amount.*?(?:us\s*dollar|usd|\$)\s*([\d,]+\.\d{2})(?=0?(?!\d|,\d))"),
     re.compile(r"(?i)total\s*(?:amount|value|amt\b\.?)\s*(?:\(?\s*(?:us\$|usd|\$)\s*\)?)?\s*[:\-]?\s*"
-               r"(?:us\$|usd|\$)?\s*([\d,]+\.\d{2})"),
-    re.compile(r"(?i)total\s*[:=\-]?\s*(?:us\$|usd|\$)\s*([\d,]+\.\d{2})"),
-    re.compile(r"(?i)total\s*amount\s*about\s*[:\-]?\s*(?:us\$|usd|\$)?\s*([\d,]+\.\d{2})"),
-    re.compile(r"(?im)^\s*total\s*\(\s*(?:us\$|usd|\$)\s*\)\s*[:\-]?\s*([\d,]+\.\d{2})\s*$"),
+               r"(?:us\$|usd|\$)?\s*([\d,]+\.\d{2})(?=0?(?!\d|,\d))"),
+    re.compile(r"(?i)total\s*[:=\-]?\s*(?:us\$|usd|\$)\s*([\d,]+\.\d{2})(?=0?(?!\d|,\d))"),
+    re.compile(r"(?i)total\s*amount\s*about\s*[:\-]?\s*(?:us\$|usd|\$)?\s*([\d,]+\.\d{2})(?=0?(?!\d|,\d))"),
+    re.compile(r"(?im)^\s*total\s*\(\s*(?:us\$|usd|\$)\s*\)\s*[:\-]?\s*([\d,]+\.\d{2})(?=0?(?!\d|,\d))\s*$"),
 ]
 _TOTAL_QTY_PATS = [
     # "Total Qty PC 132,543.00" — the UOM can sit between the caption and the number.
@@ -102,6 +102,8 @@ _PINO_BLACKLIST = re.compile(
     r"(?i)(a\s*/?\s*c|account|routing|swift|vat|bin|tin|erc|irc|l\s*/?\s*c\b|letter\s+of\s+credit|"
     r"bank|phone|tel|fax|mobile|challan|entry|booking|bond|licen[cs]e|ud\b|hs\s*code|"
     r"bill\s+of\s+lading|b/l|pack(?:ing)?\s+list|style|po\b|p\.o\.)\s*$")
+# "This replaces PI No: ...", "Previous PI No: ...": the number of another PI
+_PINO_OLD = re.compile(r"(?i)\b(?:previous|prev|old|former|earlier|replac\w*|supersed\w*|cancel\w*|instead\s+of)\b[^\n\d]{0,16}$")
 # Where a PI-number value ends: a double space (next column) or the next caption.
 _PINO_STOP = re.compile(
     r"(?i)\s{2,}|\s*\b(?:date|日期|pi\s*value|value|buyer|style|ref|hs\s*code|page|supplier|"
@@ -172,7 +174,7 @@ def extract_pi_number(text: str) -> str:
     text = _ascii_only(text)
     for m in _PINO_LABEL.finditer(text):
         head = text[max(0, m.start() - 24):m.start()]
-        if _PINO_BLACKLIST.search(head.strip()):
+        if _PINO_BLACKLIST.search(head.strip()) or _PINO_OLD.search(head.split("\n")[-1]):
             continue
         cand = _pino_value(text[m.end():].split("\n", 1)[0])
         if _valid_pino(cand):
@@ -213,6 +215,26 @@ _QTY_IN_YARDS = re.compile(r"(?i)\bq(?:uanti)?ty\b[^\n]*(?:\n[^\n]*)?\(\s*Y\s*\)
 _UOM_CONTEXT_REJECT = re.compile(r"(?i)(net\s+weight|gross\s+weight|total\s+weight|weight\s*:|measurement|volume|cbm)")
 
 
+_DATE_PI = re.compile(r"(?i)(?<![A-Za-z])p\.?\s*i\.?(?![A-Za-z])|proforma|invoice")
+_DATE_CAPTION = re.compile(r"(?i)([A-Za-z/\.\s]{0,28}?)\bDATE\b[^\S\n]*[^\w\n]{0,6}[^\S\n]*(?=(\S[^\n]{0,30}))")
+_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)"
+
+
+def date_captions(text: str) -> list:
+    """[(kind, date or None)] of every date caption that is not one of delivery and the like: "pi", "order" or
+    "date" (no more than "Date"). None: something like a date stands there and could not be read."""
+    text, out = _ascii_only(text), []
+    for m in _DATE_CAPTION.finditer(text):
+        prefix = (m.group(1) or "").strip()
+        tail = text[max(0, m.start() - 30):m.start()].split("\n")[-1] + " " + prefix
+        if _DATE_REJECT.search(tail) or re.search(r"(?i)\breport\b", tail) or not re.match(rf"(?i)\d|{_MONTH}", m.group(2)):
+            continue
+        v = re.match(_DATE_VALUE, m.group(2))
+        kind = "pi" if _DATE_PI.search(prefix or tail) else "order" if re.search(r"(?i)\border\b", prefix or tail) else "date"
+        out.append((kind, N.parse_date(v.group(1)) if v else None))
+    return out
+
+
 def extract_pi_date(text: str):
     """PI date from the best-captioned date on the page (delivery/validity dates ignored)."""
     text = _ascii_only(text)
@@ -225,7 +247,7 @@ def extract_pi_date(text: str):
         d = N.parse_date(m.group(2))
         if not d:
             continue
-        score = 3 if _DATE_PREFER.search(prefix or tail) else 2
+        score = 4 if _DATE_PI.search(prefix or tail) else 3 if _DATE_PREFER.search(prefix or tail) else 2
         if score > best_score:
             best, best_score = d, score
     if best is None:                    # "DateOrdered: 21.12.2026 ... DateEntered ... DatePrinted": one day
@@ -442,6 +464,15 @@ def _clean_company(s: str) -> str:
     s = re.sub(r"[^\x00-\x7F]+", " ", s)
     s = re.sub(r"\s{2,}", " ", s)
     return s.strip(" ,:-.")
+
+
+def issuer_part(text: str) -> str:
+    """Where a PI names who issued it: the letterhead, the signature, the beneficiary. Not the item rows or the bank."""
+    rows = [l.strip() for l in str(text or "").splitlines() if l.strip()]
+    first = next((i for i, r in enumerate(rows) if re.search(r"\d\.\d{2}(?!\d)", r)), len(rows))      # the first item
+    part = [r for r in rows[:min(first, 8)] if not _BUYER_CONTEXT.search(r) and not _NOT_ISSUER.search(r)]
+    part += [m.group(1) for pat in _ISSUER_PATS for m in pat.finditer(str(text or "")) if not _NOT_ISSUER.search(m.group(1))]
+    return "\n".join(part)
 
 
 def extract_supplier_name(text: str, own=None) -> str:

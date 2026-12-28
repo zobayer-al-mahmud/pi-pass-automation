@@ -595,6 +595,9 @@ def compare(erp: PIDocument, att: PIDocument, cfg: dict = None,
     # never introduce a new mismatch.
     math = validate_math(erp, att, cfg)
     apply_rescue(results, math)
+    for r in results:                       # an amount that only the rounding rule accepted, too
+        if r.field_key == "total_amount" and r.matched:
+            other_currency(erp, att, cfg, r)
 
     # No PI passes on partial validation: every mandatory criterion must have been verified and
     # matched. A mandatory field switched off in the checklist is reported as NOT VERIFIED, so
@@ -611,6 +614,7 @@ def compare(erp: PIDocument, att: PIDocument, cfg: dict = None,
 
     if not att.ocr:                         # the readings of a scan are put to the vote in scancheck.py
         certain.explain(erp, att, results, desc_detail)
+        certain.look_again(erp, att, results)
     passed = all(r.matched for r in results if r.checked or r.mandatory)
     mr = MatchResult(pi_number=erp.pi_number or att.pi_number, pi_type=pi_type,
                      passed=passed, field_results=results)

@@ -393,7 +393,7 @@
         <tbody id="actLog"></tbody></table></div>
     </div>
 
-    <details class="adv">
+    <details class="adv"{% if production %} hidden{% endif %}>
       <summary>Advanced · fixture register (JSON)</summary>
       <div class="panel" style="margin-top:10px">
         <div class="toolbar"><button class="ghost" onclick="formatRegister()">Format JSON</button>
@@ -433,9 +433,9 @@
     <div class="panel"><b>Run</b>
       <div class="row">
         <div><label>Submitted By filter (blank = all)</label><input id="s_subby"></div>
-        <div><label>Fixtures dir</label><input id="s_fix"></div>
+        <div{% if production %} hidden{% endif %}><label>Fixtures dir</label><input id="s_fix"></div>
       </div>
-      <div class="row">
+      <div class="row"{% if production %} style="display:none"{% endif %}>
         <div><label>ERP driver</label><select id="s_driver"><option value="fixture">fixture (demo/JSON)</option><option value="desktop">desktop (live ERP)</option></select></div>
         <div><label class="switch" style="margin-top:28px"><input id="s_dry" type="checkbox" style="width:auto"> Dry-run by default</label></div>
       </div>
@@ -876,7 +876,7 @@ async function processSelected(){
   let before=""; try{ const h=await api("/api/executions?limit=1"); before=(h[0]||{}).exec_id||""; }catch(e){}
   seedLive(ids.length);                       // show Total Selected + Remaining immediately
   $("#piMsg").textContent="Starting ("+mode+" login)…";
-  try{ const r=await api("/api/jobs","POST",{selected_pis:ids, login_mode:mode});
+  try{ const r=await api("/api/jobs","POST",{selected_pis:ids, pi_numbers:Object.fromEntries(PIS.records.filter(r=>PIS.selected.has(r.id)).map(r=>[r.id,r.pi_number])), login_mode:mode});
     $("#piMsg").textContent="Processing started ("+r.detail+").";
     toast("Processing "+ids.length+" PI(s) — "+mode+" login"); openActiveWhenReady(before);
   }catch(e){ $("#piMsg").textContent="Error: "+e.message; }
@@ -1256,7 +1256,7 @@ if($("#loginMode")) $("#loginMode").addEventListener("change",updateLoginHint);
 updateLoginHint();
 
 // init
-loadStatus(); loadDashboard(); loadChecklist(); loadSuppliers(); loadRegister(); loadSettings();
+loadStatus(); loadDashboard(); loadChecklist(); loadSuppliers(); {% if not production %}loadRegister(); {% endif %}loadSettings();
 openActiveWhenReady();  // pick up a run in progress after a reload
 </script>
 </body></html>

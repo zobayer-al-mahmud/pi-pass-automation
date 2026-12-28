@@ -16,6 +16,9 @@ import uuid
 from . import actions, control
 
 
+OFF = "Automated PI actions were switched OFF"
+
+
 class ErpActions:
     def __init__(self, log, job, settings, gate, *, exec_root, cap_dir, active_jobs, approve=None, cap=None):
         if approve is None:
@@ -68,9 +71,18 @@ class ErpActions:
 
     def _perform(self, it, now, last_try) -> str:
         row = self.log.meta["pis"][it["index"]]
-        if (now["action"], now["remark"], row["pi_number"]) != (it["action"], it["remark"], it["pi_number"]):
-            self.note(it, "refused", "Not done: " + (now["reason"] or "the result changed after it was confirmed"), "warning")
+        pressed = bool(it.get("saved_before") or now.get("saved_before"))
+
+        def refuse(why) -> str:
+            """Not done. After an earlier Save that was not confirmed, that is still what the user has to look at."""
+            if pressed:
+                self.note(it, "unconfirmed", "Save was pressed before and the result is not confirmed. Check this PI in the "
+                          "ERP. Not tried again: " + why, "error")
+                return "unconfirmed"
+            self.note(it, "refused", "Not done: " + why, "warning")
             return "refused"
+        if (now["action"], now["remark"], row["pi_number"]) != (it["action"], it["remark"], it["pi_number"]):
+            return refuse(now["reason"] or "the result changed after it was confirmed")
         if it.get("by_hand"):                               # not a verdict of the check: nothing to compare again
             self.log.info("erp", f"Send back chosen by {it.get('by') or 'the user'}", pi=it["pi_number"])
             why = ""
@@ -78,13 +90,14 @@ class ErpActions:
             self.log.info("erp", "Cross-checking the saved documents once more", pi=it["pi_number"])
             why = actions.recheck(row, now, self.cap_dir)
         if why:
-            self.note(it, "refused", "Not done: " + why, "warning")
-            return "refused"
-        self.gate.check()
+            return refuse(why)
+        self.gate.check()                                   # a pause can last long: is the switch still ON?
+        if not actions.enabled() and not pressed:
+            return refuse(OFF)
         result, message, blocking = self._in_the_erp(it, row)
         if result == "done":
             return result
-        if not last_try:
+        if not last_try and actions.enabled():
             self.again.append({**it, "saved_before": result == "unconfirmed" or it.get("saved_before", False)})
             message += ". It is tried once more after the other PIs"
         self.note(it, result, message, "warning" if result == "refused" else "error")
@@ -100,6 +113,8 @@ class ErpActions:
 
             def saving():
                 nonlocal saved
+                if not actions.enabled():                    # the last moment; what is open is closed with Cancel
+                    raise self.approve.Halt(OFF + ". Nothing was saved")
                 self.note(it, "saving", "Pressing Save")
                 saved = True
             try:
@@ -115,8 +130,8 @@ class ErpActions:
             except (self.approve.Unconfirmed, self.approve.Halt) as e:
                 result, message = "unconfirmed" if saved or saved_before else "failed", str(e)
             except control.Stopped:
-                self.note(it, "unconfirmed" if saved else "stopped",
-                          "Stopped after Save was pressed. Check this PI in the ERP" if saved else
+                self.note(it, "unconfirmed" if saved or saved_before else "stopped",
+                          "Stopped after Save was pressed. Check this PI in the ERP" if saved or saved_before else
                           "Stopped by user before Save. Press Cancel if the approval window is open", "warning")
                 raise
             except Exception as e:  # noqa: BLE001 - one PI never ends the run
@@ -132,6 +147,8 @@ class ErpActions:
             self.log.error("erp", f"{trouble} {it['pi_number']} goes on after the login", pi=it["pi_number"])
             saved_before = saved_before or saved
             self.cap.wait_for_login(trouble)                # returns when the login is verified
+            if not saved_before and not actions.enabled():  # that can take hours
+                return "refused", "Not done: " + OFF, ""
 
     def _make_room(self, it, blocking) -> None:
         """Nothing else may be clicked or typed while a window or a message is open in the ERP."""
