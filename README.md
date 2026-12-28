@@ -165,8 +165,8 @@ only gives it an address: nginx there passes the requests on through an SSH conn
 - `piauto/service.py` keeps the panel (production mode, waitress, this PC only) and the SSH connection running and starts again
   whatever ends. It starts at Windows sign-in. Stop it with `python -m piauto.service --stop`; its record is `logs/service.log`.
 - `config/service.yaml` (from `config/service.example.yaml`, never committed) names the server. Sign-in is by SSH key only.
-- On the server, once: `sudo bash install.sh [port]` from `deploy/` (port 8750 unless another is given). It adds one nginx site
-  on that port and opens it for private networks; the other applications on the server are not touched.
+- On the server, once: `sudo bash install.sh [port] [address]` from `deploy/` (port 8750 unless another is given). It adds one nginx site
+  on that port and opens it for private networks, and for one more address if users come through a router; the other applications on the server are not touched.
   `sudo bash uninstall.sh [port]` takes it away again. The panel is then at `http://<server>:8750`.
 - The address is plain HTTP: passwords and documents cross the LAN unencrypted.
 - When the PC is off or nobody is signed in, the address shows *The automation PC is offline*.
