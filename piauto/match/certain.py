@@ -140,6 +140,8 @@ def explain(erp, att, field_results, item_detail=None) -> None:
     for f in field_results:
         if f.matched or not (f.checked or f.mandatory) or f.unclear:
             continue
+        if f.field_key == "pi_number" and N.pi_numbers_punctuation_only(f.erp_value, f.att_value):
+            continue                        # this PI, written differently: the engine has asked both readers how
         if f.field_key in _CHECKS:
             name, test = _CHECKS[f.field_key]
             why = ("it could not be read in the ERP Preview" if getattr(erp, name) in (None, "") else

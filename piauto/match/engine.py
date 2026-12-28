@@ -17,6 +17,7 @@ from ..models import PIDocument, LineItem, MatchResult, FieldResult, PIType
 from ..parse import normalize as N
 from ..parse.table_lines import fabric_specs
 from . import certain, remark
+from . import charges
 from .mathcheck import validate_math, apply_rescue
 
 _CONFIG_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "config", "checklist.yaml")
@@ -266,6 +267,64 @@ def _same_unit(erp: PIDocument, att: PIDocument, qtol: float):
             f"Units converted: PI {N._fmt(att.total_quantity)} {a} is {N._fmt(att.total_quantity * k)} {e}.")
 
 
+def _forms(erp, text, ocr=False) -> list:
+    """How the number stands in a supplier's text, without the supplier's own prefix."""
+    return N.pi_number_forms(erp.pi_number, N.without_prefix(erp.pi_number, text), ocr=ocr)
+
+
+def written_differently(erp, att) -> str:
+    """'' when the supplier document writes the PI number exactly as the ERP does, else how it writes it."""
+    want = re.sub(r"\s+", "" if att.ocr else " ", N._as_written(erp.pi_number))
+    forms = _forms(erp, att.raw_text, att.ocr)
+    if att.ocr:                             # several readings of one page: most of them decide
+        same = sum(f == want for f in forms)
+        other = [f for f in forms if f != want]
+        return "" if same and same >= len(other) else other[0] if other else "not legible"
+    if not forms:
+        return "" if N.pi_numbers_exact(erp.pi_number, att.pi_number) else att.pi_number or "not legible"
+    return "" if forms[0] == want else forms[0]     # the first is the one at the caption
+
+
+def _pi_number(erp, att, cfg, mandatory) -> FieldResult:
+    f = _fr("pi_number", cfg, erp.pi_number or "(blank)", att.pi_number or "(blank)", False, mandatory=mandatory)
+    # "IDT/PI/ 211226-6520" is the ERP's 211226-6520 with the supplier's own prefix: accepted (user, 28 Dec 2026).
+    # The number behind the prefix still has to be written exactly as in the ERP.
+    prefix, printed = N.supplier_prefix(erp.pi_number, att.pi_number), att.pi_number
+    if prefix:
+        att = replace(att, pi_number=N._as_written(att.pi_number)[len(prefix):])
+    same = N._bare(erp.pi_number) == N._bare(att.pi_number) and bool(N._bare(erp.pi_number))
+    found = not same and (not att.pi_number or att.number_guess or (att.ocr and N.pi_number_in_text(
+        erp.pi_number, att.pi_number, ocr=True))) and N.pi_number_in_text(erp.pi_number, att.raw_text, ocr=att.ocr)
+    if not same and not found:
+        return f                            # another number, or a longer one: certain.py says how sure that is
+    form = written_differently(erp, att)
+    if not form:
+        f.matched, f.att_value = True, printed if prefix else erp.pi_number
+        f.note = (f"The supplier writes it with its own prefix '{prefix.strip()}'." if prefix else
+                  "PI number confirmed from the supplier PI text." if found else "")
+        return f
+    f.att_value = form if form != "not legible" else f.att_value
+    f.note = f"PI Number: ERP '{erp.pi_number}', PI '{form}'. The number is not written the same way. Please correct."
+    why, want = "", N._as_written(erp.pi_number)
+    end = lambda s: s.rstrip(" .,")
+    if att.ocr:
+        why = f"in this scan it reads '{form}', the ERP has '{erp.pi_number}'"
+    elif end(form) != end(want):
+        # sent back only for a comma or dot after the number (user, 28 Dec 2026); any other way of writing: a person
+        why = f"the PI writes '{form}', the ERP '{erp.pi_number}'"
+    elif found and form != end(form):       # "... as per our PI-4455/2026." can be the end of a sentence
+        why = f"it has no caption of its own; the PI writes '{form}', the ERP '{erp.pi_number}'"
+    else:
+        second = _forms(erp, att.second_text)
+        if want in _forms(erp, att.raw_text) + second:
+            why = f"the PI writes it both as '{form}' and as '{erp.pi_number}'"
+        elif (att.second_text or "").strip() and form not in second:
+            why = f"two readers of the PI do not agree on how it is written ('{form}')"
+    if why:
+        f.unclear, f.note = True, f"PI Number: not certain, {why}."
+    return f
+
+
 def other_currency(erp, att, cfg, result) -> None:
     """600 USD is not 600 EUR: with the currency not checked on its own, the amount is not certain then."""
     a, b = (erp.currency or "").upper(), (att.currency or "").upper()
@@ -287,6 +346,7 @@ def compare(erp: PIDocument, att: PIDocument, cfg: dict = None,
         f = fields.get(key, {})
         return f.get(type_key, False) and (f.get("check", True) or key in skip)
 
+    e_money, a_money = charges.read(erp), charges.read(att)     # before any unit is converted
     if {l.uom for l in erp.lines if l.uom} == {"TH"}:       # counted in thousands: still 1-2 pieces
         att, unit_note = _same_unit(erp, att, tol["quantity_units"])
         tol = {**tol, "quantity_units": tol["quantity_units"] / _PIECES["TH"]}
@@ -317,16 +377,9 @@ def compare(erp: PIDocument, att: PIDocument, cfg: dict = None,
         return key in mandatory
 
     # --- 1. PI Number ---------------------------------------------------------
+    # Written the same way on both documents, every dot and comma included (28 Dec 2026).
     if enabled("pi_number"):
-        m = N.pi_numbers_match(erp.pi_number, att.pi_number)
-        shown, note = att.pi_number, ""
-        if not m and (not att.pi_number or att.number_guess or (att.ocr and N.pi_number_in_text(
-                erp.pi_number, att.pi_number, ocr=True))) and N.pi_number_in_text(
-                erp.pi_number, att.raw_text, ocr=att.ocr):
-            m, shown = True, erp.pi_number
-            note = "PI number confirmed from the supplier PI text."
-        results.append(_fr("pi_number", cfg, erp.pi_number or "(blank)", shown or "(blank)", m,
-                           note=note, mandatory=mand("pi_number")))
+        results.append(_pi_number(erp, att, cfg, mand("pi_number")))
 
     # --- 2. Supplier Name -----------------------------------------------------
     if enabled("supplier_name"):
@@ -486,13 +539,18 @@ def compare(erp: PIDocument, att: PIDocument, cfg: dict = None,
                                "Item Rate: attachment rates could not be matched and totals do not "
                                "reconcile. Please correct.", mandatory=mand("item_rate")))
 
-    # Discount / Charge
+    # Discount and additional charges (see charges.py)
     if enabled("discount_charge"):
-        m = amount_match(erp.discount_charge or 0.0, att.discount_charge or 0.0, tol["amount_usd"])
-        note = att.charge_note if m else ""
-        results.append(_fr("discount_charge", cfg, erp.discount_charge or 0.0,
-                           att.discount_charge or 0.0, m, note=note,
-                           mandatory=mand("discount_charge")))
+        v = charges.compare(erp, att, e_money, a_money, tol["amount_usd"])
+        results.append(_fr("discount_charge", cfg, e_money.beside if e_money.beside is not None else erp.discount_charge or 0.0,
+                           a_money.beside if a_money.beside is not None else att.discount_charge or 0.0,
+                           v.matched, note=v.note, mandatory=mand("discount_charge")))
+        results[-1].unclear, results[-1].say = v.unclear, v.say
+    if enabled("additional_charges"):
+        v = charges.consistent(e_money, a_money)
+        results.append(_fr("additional_charges", cfg, e_money.said(), a_money.said(), v.matched, note=v.note,
+                           mandatory=mand("additional_charges")))
+        results[-1].unclear = v.unclear
 
     # Currency — these PIs transact in USD, so a blank (unreadable) currency is
     # treated as USD rather than failed; only an explicit DIFFERENT currency is a mismatch.

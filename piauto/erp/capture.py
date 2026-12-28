@@ -956,15 +956,47 @@ def capture_submitted(save_dir, *, max_pis=10, settings=None, status_cb=None,
                     time.sleep(float(qpause.get("after_filter", 2.8)))
                 else:
                     end = time.time() + float(qpause.get("search_timeout", 45.0))
+                    # The grid has to be given time to filter before a changed row means anything.
+                    settled = time.time() + float(qpause.get("after_filter", 2.8))
                     time.sleep(0.8)
                     watch = _Watch()
-                    while not _is_selected(pi_number, _selected_pi(ox, oy), before):
+                    # The screen does not always spell the PI number well enough to recognise it. The
+                    # "Display" field is ~10 px high, and a number written with slashes comes back
+                    # mangled: "NL/AGL/PI-222/26" reads as "NUAGUPL222/26" at every scale, psm and
+                    # whitelist tried. Reading it is therefore allowed to fail -- but the row still has
+                    # to CHANGE, which proves the search ran and the grid filtered. Matching more
+                    # loosely instead is not an option: PI-222/26 and PI-223/26 are 0.94 alike, so a
+                    # looser rule would happily accept the neighbouring PI. Which PI this really is gets
+                    # proved where the number is real text, not pixels: the Preview is compared with the
+                    # PI that was asked for, and a wrong row is failed there by name.
+                    moved = last = unreadable = ""
+                    while True:
+                        shown = _selected_pi(ox, oy)
+                        if _is_selected(pi_number, shown, before):
+                            break
+                        if shown and shown != before:
+                            moved = moved or shown
+                            if shown == last and time.time() >= settled:
+                                unreadable = shown          # a new row, twice the same: it has settled
+                                break
+                            last = shown
+                        else:
+                            last = ""
                         signed_in(watch())
                         follow()
                         if time.time() >= end:
                             shot(f"pi{idx}_00_query.png")
-                            raise NotReady("The PI Register did not show this PI after the search")
+                            if not moved:
+                                # The register never left the row it was on: the search did not run.
+                                raise NotReady("The PI Register did not show this PI after the search")
+                            unreadable = moved
+                            break
                         time.sleep(0.4)
+                    if unreadable:
+                        cb(stage="register", ok=True, message=(
+                            f"{pi_number}: the search ran and the register moved to another row, but its "
+                            f"PI number could not be read on screen (read as {unreadable!r}). Opening that "
+                            f"row; the Preview confirms which PI it actually is."))
                 shot(f"pi{idx}_00_query.png")
                 # the filtered PI is now the first row — open it into PI Entry. Give PI Entry time to
                 # actually render before the attachment step below (it opened slowly in a failed run).

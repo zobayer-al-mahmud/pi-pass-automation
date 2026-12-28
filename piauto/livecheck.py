@@ -419,9 +419,13 @@ NO_DOCUMENT = "Please attach the supplier PI. No document is attached to this PI
 
 def _own_lines_agree(erp, att, mr) -> str:
     """A total that differs from the ERP although the PI's own lines add up to the ERP's figure: either
-    the supplier's total is wrong or it was misread. The result stays a mismatch, but a person decides."""
+    the supplier's total is wrong or it was misread. The result stays a mismatch, but a person decides. Not when a
+    printed discount or charge, itself a proven difference, is what lies between those lines and the total."""
     out = []
+    explained = any(f.field_key == "discount_charge" and not f.unclear for f in mr.mismatches)
     for f in mr.mismatches:
+        if explained and f.field_key == "total_amount":
+            continue
         name, line = {"item_quantity": ("total_quantity", "quantity"), "total_amount": ("total_amount", "amount")}.get(
             f.field_key, ("", ""))
         parts = [getattr(l, line) for l in att.lines] if name else []
@@ -445,7 +449,8 @@ def _look_at_the_page(erp, att, mr, cfg, pit, log, pino) -> None:
         return                                       # no text recognition installed: the document's own proof stands
     log.info("extract", "Reading the page itself before a difference is held against the supplier", pi=pino)
     chk = scancheck.ScanCheck(erp, seen["scan"], cfg, pit)
-    said = chk.confirm({f.field_key: getattr(att, scancheck.FIGURES[f.field_key], None) if f.field_key in scancheck.FIGURES
+    said = chk.confirm({f.field_key: f.att_value if f.field_key == "pi_number" else
+                        getattr(att, scancheck.FIGURES[f.field_key], None) if f.field_key in scancheck.FIGURES
                         else None for f in wrong})
     for f in wrong:
         if said[f.field_key]:

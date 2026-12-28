@@ -151,7 +151,10 @@ def test_the_item_description(erp_item, pi_item, result):
     erp, att = _pair("")
     erp.lines[0].item_name = erp_item
     att = replace(att, raw_text=f"Pioneer Denim Limited PDL/26/6800 Ananta\n{pi_item}",
-                  lines=[LineItem(item_name=pi_item, quantity=90.0, unit_rate=30.0, amount=2700.0)])
+                  total_amount=erp.total_amount,
+                  # split another way than in the ERP, so that the figures do not identify the item
+                  lines=[LineItem(item_name=pi_item, quantity=90.0, unit_rate=30.0, amount=2700.0),
+                         LineItem(item_name=pi_item, quantity=10.0, unit_rate=46.0, amount=460.0)])
     mr = compare(erp, att, CFG, pi_type=PIType.FABRIC)
     assert ("PASS" if mr.passed else "REVIEW" if mr.review else "MISMATCH") == result
 

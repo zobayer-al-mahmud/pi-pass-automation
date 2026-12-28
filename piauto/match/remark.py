@@ -18,13 +18,15 @@ from datetime import date
 NAMES = {
     "pi_number": "PI Number", "supplier_name": "Supplier Name", "pi_date": "PI Date",
     "item_name": "Item Description", "item_quantity": "Total Quantity", "total_amount": "Total PI Amount",
-    "item_rate": "Item Rate", "discount_charge": "Discount/Charge amount", "currency": "Currency", "uom": "Unit (UOM)",
+    "item_rate": "Item Rate", "discount_charge": "Discount/Charge amount",
+    "additional_charges": "Charges Add Up", "currency": "Currency", "uom": "Unit (UOM)",
     "gsm": "GSM", "construction": "Construction", "fabric_width": "Fabric Width", "consumption": "Consumption",
     "hs_code": "HS Code",
 }
 LABELS = {"PI Number": "pi_number", "Supplier Name": "supplier_name", "PI Date": "pi_date",
           "Item Description": "item_name", "Total Quantity": "item_quantity", "Total PI Amount": "total_amount",
-          "Item Rate": "item_rate", "Discount / Charge": "discount_charge", "Currency": "currency", "UOM": "uom"}
+          "Item Rate": "item_rate", "Discount / Charge": "discount_charge",
+          "Charges Add Up": "additional_charges", "Currency": "currency", "UOM": "uom"}
 MONEY = {"total_amount", "discount_charge"}
 PER_LINE = {"item_name", "item_rate", "gsm", "construction", "fabric_width", "consumption"}   # need ``say``
 UNREAD = {"", "none", "(blank)", "(none)", "(missing)", "(not read)", "(no line items read)", "per-line"}

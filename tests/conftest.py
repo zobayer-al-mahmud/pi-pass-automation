@@ -31,9 +31,12 @@ def _refuse(name):
 def no_real_erp(monkeypatch, tmp_path_factory):
     from piauto import actions
     from piauto.erp import approve, capture
+    from piauto.web import accounts
     d = tmp_path_factory.mktemp("switch")
     monkeypatch.setattr(actions, "CONFIG", str(d / "actions.yaml"))      # missing = OFF
     monkeypatch.setattr(actions, "LOG", str(d / "actions.jsonl"))
+    monkeypatch.setattr(accounts, "ADMIN", str(d / "admin.yaml"))        # missing = a new one with admin / admin
+    monkeypatch.setattr(accounts, "LOG", str(d / "accounts.jsonl"))
     pag = types.ModuleType("pyautogui")
     for name in ("click", "doubleClick", "press", "hotkey", "typewrite", "write", "moveTo", "screenshot"):
         setattr(pag, name, _refuse(name))

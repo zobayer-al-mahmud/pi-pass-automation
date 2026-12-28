@@ -68,7 +68,7 @@ def test_one_altered_erp_value_gives_exactly_that_remark(k):
         mr = compare(changed, pi, CFG, pi_type=kind)
         text = R.from_result(mr)
         stored = [{"key": f.field_key, "label": f.label, "erp": _to_text(f.erp_value),
-                   "pi": _to_text(f.att_value), "ok": f.matched, "say": f.say} for f in mr.field_results]
+                   "pi": _to_text(f.att_value), "ok": f.matched, "say": f.say, "unclear": f.unclear} for f in mr.field_results]
         assert text == want
         assert R.from_checks(stored) == text                 # the recorded check gives the same words
         assert R.typed(text) == text                         # and the ERP can be typed exactly that
@@ -95,12 +95,15 @@ def test_a_revised_date_is_a_date_of_the_pi():
     assert not judge("REVISED: 17-Dec-2026").passed and not judge("Shipment 16-Dec-2026").passed and not judge("").passed
 
 
-def test_an_adjustment_that_only_the_erp_has_is_reported_when_charges_are_checked():
-    """FVB-2026-AC-19: the ERP carries a "PI Adjustment Amount" of -0.23 that the PI does not show."""
+def test_an_adjustment_that_is_only_rounding_is_no_difference():
+    """FVB-2026-AC-19: the ERP carries a "PI Adjustment Amount" of -0.23 that brings its rounded lines to the PI's own
+    total. Charges decide again since 28 Dec 2026, but both documents ask for the same 41,691.00."""
     erp, pi, kind = _docs("FVB-2026-AC-19(REV-01)")
-    assert compare(erp, pi, CFG, pi_type=kind).passed        # charges are not checked since 27 Dec 2026
-    assert R.from_result(compare(erp, pi, ALL, pi_type=kind)) == (
-        "Please correct the Discount/Charge amount. ERP: USD -0.23, PI: USD 0.00.")
+    for cfg in (CFG, ALL):
+        mr = compare(erp, pi, cfg, pi_type=kind)
+        f = next(f for f in mr.field_results if f.field_key == "discount_charge")
+        assert f.matched and "Rounding only" in f.note and "Discount" not in R.from_result(mr)
+    assert compare(erp, pi, CFG, pi_type=kind).passed
 
 
 def test_the_unit_of_the_weight_is_not_the_unit_of_the_goods():

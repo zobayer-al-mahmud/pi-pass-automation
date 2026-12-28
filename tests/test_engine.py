@@ -14,17 +14,27 @@ def _doc(source, **kw):
     return PIDocument(source=source, **kw)
 
 
+REST = dict(quantity=295, unit_rate=1.0125, amount=298.70, uom="CON")     # the rows have to add up to the total
+
+
+def _rows(last):
+    return [LineItem(quantity=420, unit_rate=1.00, amount=420.00, uom="CON"), LineItem(quantity=560, unit_rate=0.74, amount=414.40, uom="CON"),
+            LineItem(**{**REST, "amount": last, "unit_rate": last / 295})]
+
+
 def _base_pair(**att_over):
     erp = _doc("erp", pi_number="2400116918", pi_date=date(2026, 10, 28),
                supplier_name="Coats Bangladesh Ltd.", total_quantity=1275,
                total_amount=1133.10, uoms=["CON"],
                lines=[LineItem(quantity=560, unit_rate=0.74, amount=414.40, uom="CON"),
-                      LineItem(quantity=420, unit_rate=1.00, amount=420.00, uom="CON")])
+                      LineItem(quantity=420, unit_rate=1.00, amount=420.00, uom="CON"),
+                      LineItem(**REST)])
     att_kw = dict(pi_number="2400116918", pi_date=date(2026, 10, 28),
                   supplier_name="COATS BANGLADESH LIMITED", total_quantity=1275,
                   total_amount=1133.10, uoms=["CON", "KG"],
                   lines=[LineItem(quantity=420, unit_rate=1.00, amount=420.00, uom="CON"),
-                         LineItem(quantity=560, unit_rate=0.74, amount=414.40, uom="CON")])
+                         LineItem(quantity=560, unit_rate=0.74, amount=414.40, uom="CON"),
+                         LineItem(**REST)])
     att_kw.update(att_over)
     return erp, _doc("attachment", **att_kw)
 
@@ -38,12 +48,13 @@ def test_amount_tolerance():
     # 0.08 difference is within the 0.09 tolerance -> still passes
     erp, att = _base_pair(total_amount=1133.18,
                           lines=[LineItem(quantity=420, unit_rate=1.00, amount=420.00, uom="CON"),
-                                 LineItem(quantity=560, unit_rate=0.74, amount=414.40, uom="CON")])
+                                 LineItem(quantity=560, unit_rate=0.74, amount=414.40, uom="CON"),
+                         LineItem(**REST)])
     assert compare(erp, att, CFG).passed
 
 
 def test_amount_mismatch_fails_with_remark():
-    erp, att = _base_pair(total_amount=1140.00)
+    erp, att = _base_pair(total_amount=1140.00, lines=_rows(305.60))
     att.raw_text = (att.raw_text or "") + "\nSub Total 1,140.00\nTotal Amount 1,140.00"
     mr = compare(erp, att, CFG)
     assert not mr.passed
@@ -160,7 +171,7 @@ def test_different_fabric_never_passes_on_matching_numbers():
 
 
 def test_return_remark_names_only_the_mismatches():
-    erp, att = _base_pair(total_amount=1140.00, pi_number="")
+    erp, att = _base_pair(total_amount=1140.00, lines=_rows(305.60), pi_number="")
     att.raw_text = (att.raw_text or "") + "\nSub Total 1,140.00\nTotal Amount 1,140.00"
     mr = compare(erp, att, CFG)
     r = mr.build_short_remark()

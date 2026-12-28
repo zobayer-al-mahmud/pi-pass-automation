@@ -126,6 +126,13 @@ class ScanCheck:
 
         def judge(key, value):
             v = self._votes(key)
+            if key == "pi_number" and N.pi_numbers_punctuation_only(self.erp.pi_number, value):
+                # the votes do not see punctuation: ask how the number is written on the picture
+                bare = lambda s: re.sub(r"\s+", "", N._as_written(s))
+                forms = [N.pi_number_forms(value, d.raw_text, ocr=True) for d in self.docs]
+                if any(bare(self.erp.pi_number) in f for f in forms):
+                    return "the page itself shows the number as the ERP writes it"
+                return "" if sum(bare(value) in f for f in forms) >= 2 else "the picture of the page does not show how the number is written"
             if v["yes"]:
                 return f"the page itself shows the ERP's value in {len(v['yes'])} of {v['n']} OCR readings"
             if value is not None and not any(_same(key, g["value"], value) for g in v["other"]):
@@ -409,6 +416,8 @@ class ScanCheck:
         for f in mr.field_results:
             if not f.checked and not f.mandatory:
                 continue
+            if f.field_key == "additional_charges":
+                continue                    # one document's own sums, judged on the combined document
             key, v = f.field_key, self._votes(f.field_key)
             rival = v["other"][0] if v["other"] else None
             again = self.seen_again.get(key) or {}
@@ -437,6 +446,11 @@ class ScanCheck:
                     f.att_value = f.erp_value
                     f.note = ""
                 f.matched, f.unclear = True, False
+                form = engine.written_differently(self.erp, base) if key == "pi_number" else ""
+                if form:
+                    f.matched, f.unclear = False, True
+                    f.note = f"PI Number: not certain, in this scan it reads '{form}', the ERP has '{f.erp_value}'."
+                    continue
                 if for_erp < n and key in FIGURES:
                     f.note = (f.note + f" Confirmed in {for_erp} of {n} readings of the scan.").strip()
                 continue

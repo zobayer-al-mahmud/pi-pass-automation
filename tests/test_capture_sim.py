@@ -84,6 +84,37 @@ def test_a_pi_without_a_document_is_reported_as_such(tmp_path):
     assert ("attachment_opened", "failed") in steps
 
 
+def test_a_pi_number_the_screen_spells_wrong_is_still_opened(tmp_path):
+    """Live case: the register found NL/AGL/PI-222/26 ("Total record 1") but its 10 px Display field
+    read as "NUAGUPL222/26", so the check timed out and the PI was reported as not found -- four
+    retries in a row. The row moved, so the search plainly ran: open it and let the Preview, which
+    carries the number as real text, say which PI it is."""
+    st = {}
+    pairs, _, clicks, steps = capture_sim.run(PREVIEW, ATT, tmp_path, previous="MT2304403",
+                                              reads_as="GY2B1Z11", st=st)
+    assert ("located", "failed") not in steps and "open_row" in clicks and pairs
+    assert "could not be read on screen" in " ".join(st["messages"])
+    assert "TARGETING MISS" not in " ".join(st["messages"])      # the Preview proves it was the right row
+
+
+def test_an_unreadable_display_still_cannot_pass_the_wrong_pi(tmp_path):
+    """Opening a row the screen could not spell is only safe because the Preview is checked against
+    the PI that was asked for. On the wrong row that check fails the PI by name."""
+    st = {}
+    capture_sim.run(PREVIEW, ATT, tmp_path, pi="NL/AGL/PI-222/26", previous="MT2304403",
+                    reads_as="NUAGUPL222/26", st=st)
+    assert "TARGETING MISS: expected NL/AGL/PI-222/26 but Preview shows CY261211" in st["messages"]
+
+
+def test_a_register_that_never_moves_is_still_a_failed_search(tmp_path):
+    """The other half of the same rule: no movement at all means the search did not run, and that
+    must keep failing rather than open whatever row happens to be there."""
+    st = {}
+    pairs, _, clicks, steps = capture_sim.run(PREVIEW, ATT, tmp_path, st=st, lag=300)
+    assert pairs == [] and "open_row" not in clicks and ("located", "failed") in steps
+    assert "did not show this PI" in st["messages"][-1]
+
+
 def test_the_previous_pi_is_not_taken_for_the_searched_one():
     from piauto.erp import capture as cap
     cap._READ_AS.clear()

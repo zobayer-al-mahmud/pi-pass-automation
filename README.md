@@ -20,15 +20,26 @@ with a short remark — once every 24 hours, no human input, one observer reads 
 | `tests/` | Unit + end-to-end tests (`python -m pytest tests -q`) | ✅ |
 
 ### Pass criteria (revised Dec-2026)
-A PI is **PASSED when all five criteria match**, verified in this order. Nothing else is checked:
+A PI is **PASSED when all seven criteria match**, verified in this order. Nothing else is checked:
 
 1. **PI Number** 2. **Supplier Name** 3. **PI Date** 4. **Item Description** 5. **Total PI Amount**
+6. **Discount / Charge** 7. **Charges Add Up** (6 and 7 since 28 Dec 2026, `piauto/match/charges.py`)
 
+- **PI Number** has to be written the same way on both documents: a comma or dot after the number on only one of them is a
+  mismatch. Any other punctuation that differs is a Manual Review. Only upper/lower case is left out. A comma that separates the number from the next word (`PI-222/26, 26/12/2026`) is not part
+  of it. A supplier's own prefix of
+  letters is accepted (`IDT/PI/ 211226-6520` for `211226-6520`) when the number behind it is exact. A difference in
+  spaces only, or any difference in a scan, is a Manual Review.
+- **Discount / Charge:** another amount or another discount rate is a mismatch. A charge that one document lists and the other
+  has in its unit rate is the same money and is not counted twice. A discount only one side shows, although the money is
+  the same, is a Manual Review.
+- **Charges Add Up:** each document on its own: goods plus charge or minus discount is the total, the discount rate gives the
+  discount, freight per unit gives the freight. If not, it is a Manual Review, also when both documents agree.
 - **SEND BACK** only for a difference the document itself proves (`piauto/match/certain.py` for typed documents,
   `piauto/match/scancheck.py` for scans), with a remark naming the field and both values.
 - **MANUAL REVIEW** for everything that is missing, ambiguous or read with doubt. Such a PI is never passed or sent back
   by the bot.
-- **Ignored:** quantity, unit, unit price, discount/charge, currency as a field of its own, HS code and the fabric specs
+- **Ignored:** quantity, unit, unit price, currency as a field of its own, HS code and the fabric specs
   (`check: false` in `config/checklist.yaml`). The report mentions them for information where the documents differ.
   The same figure in two currencies is not the same amount: that is a Manual Review.
 
@@ -37,7 +48,7 @@ A PI is **PASSED when all five criteria match**, verified in this order. Nothing
   The rows have to add up to the printed total (`piauto/parse/complete.py`). Rows that one way of reading misses are taken from
   another (text, table, second PDF reader, further OCR readings) only when the figures prove them.
 - **Nothing is skipped in silence.** What is not read or does not fit is an *open point* in the panel, the log and the report
-  ("Extracted data"); a figure that is worked out is marked as calculated. Open points outside the five criteria do not decide.
+  ("Extracted data"); a figure that is worked out is marked as calculated. Open points outside the criteria do not decide.
 - **Before a typed PDF counts as a mismatch**, its page is also read as a picture. If the picture shows the ERP's value, or
   cannot confirm the difference, the PI goes to Manual Review.
 - **Source evidence** of every mismatch and review is kept with the run (`evidence/`): both files unchanged with their
@@ -120,7 +131,7 @@ The real settings, `.env`, run records and supplier documents are never committe
 python -m piauto.web
 ```
 
-Then open **http://127.0.0.1:8750** — default login **admin / admin** (change it under *Account* on
+Then open **http://127.0.0.1:8750** — default login **admin / admin** (change it under *Accounts* on
 first sign-in). Host/port are overridable: `python -m piauto.web --host 0.0.0.0 --port 8750`.
 
 | Panel section | What it controls | Backing file |
@@ -131,12 +142,35 @@ first sign-in). Host/port are overridable: `python -m piauto.web --host 0.0.0.0 
 | Supplier profiles | Detection regex + rate basis (per pc/100/1000/cone) | `config/suppliers.yaml` |
 | PI Register | The PIs to process (ERP values + attachment paths) | `data/fixtures/register.json` |
 | Settings | Submitted-By filter, dry-run default, ERP driver, bot users | `config/settings.yaml` |
-| Account | Change the superadmin password | `config/admin.yaml` |
+| Accounts | Admin accounts, your own password, record of account changes | `config/admin.yaml` |
 
 Notes: the panel runs the **fixture** driver; switching the ERP driver to `desktop` requires the
 completed `DesktopERPDriver` on the ERP host. The dev server is for the internal/LAN network — put it
 behind a real WSGI server (waitress/gunicorn) and HTTPS if exposed more widely. `config/admin.yaml`
-holds a salted password hash and the session key — it is git-ignored.
+holds the salted password hashes and the session key — it is git-ignored, and so are its backups.
+
+*Light mode / Dark mode* at the bottom of the menu (and on the sign-in page) switches the colours; each browser remembers its choice.
+
+### Admin accounts
+
+Under *Accounts* any signed-in admin can create accounts, reset the password of another account, and disable, enable or
+delete accounts. All accounts have the same rights.
+
+- A new or reset password works once: the person has to choose their own before anything else opens.
+- Usernames are unique, whatever the upper/lower case. The last active account cannot be disabled or deleted.
+- Disabling, deleting or resetting an account ends its open sessions at once. A changed own password ends the other
+  sessions of that account.
+- Account changes are recorded in `logs/accounts.jsonl` (who, what, when; never a password). Runs and ERP actions record
+  the account that started them.
+- A `config/admin.yaml` with one account (before 28 Dec 2026) keeps working. The first account change rewrites it and keeps
+  the old file as `config/admin.yaml.<date>.bak`. A panel older than that cannot read the new file; put the backup back first.
+
+### Downloaded documents are deleted after 7 days
+
+The panel deletes ERP Previews and supplier attachments in `logs/erp_capture` once they are 7 days old: when it starts and
+then every hour, never during a run (`piauto/documents.py`, `KEEP_DAYS`). `logs/documents_deleted.jsonl` lists what was
+deleted. Results, reports, extracted values, the PI Register lists and the evidence and scans kept with each run stay. To act on
+or look again at an older PI, check it again; that downloads its documents anew.
 
 ---
 

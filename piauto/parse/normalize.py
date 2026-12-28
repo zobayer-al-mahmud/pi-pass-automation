@@ -236,6 +236,82 @@ def pi_numbers_match(a: str, b: str) -> bool:
     return any(long_[i:i + len(short)] == short for i in range(len(long_) - len(short) + 1))
 
 
+def _as_written(text) -> str:
+    """A PI number as the document writes it: only the case and the space around it are left out."""
+    return re.sub(r"\s+", " ", str(text or "").strip(" *\t\r\n").upper())
+
+
+def _bare(text) -> str:
+    return re.sub(r"[^A-Z0-9]", "", str(text or "").upper())
+
+
+def pi_numbers_exact(a: str, b: str) -> bool:
+    """Written the same way, every dot, comma, dash, slash and space included (28 Dec 2026)."""
+    return bool(_as_written(a)) and _as_written(a) == _as_written(b)
+
+
+def pi_numbers_punctuation_only(a: str, b: str) -> bool:
+    """The same letters and digits, written differently: '1000027429.' and '1000027429'."""
+    return bool(_bare(a)) and _bare(a) == _bare(b) and not pi_numbers_exact(a, b)
+
+
+_PREFIX = r"(?:[A-Z&]+\s?[/\-]\s?)+"               # letters only: a digit would make it another number
+
+
+def supplier_prefix(number: str, shown: str) -> str:
+    """The supplier's own prefix in front of the ERP's number: 'IDT/PI/ ' of 'IDT/PI/ 211226-6520' for '211226-6520'.
+    '' when there is none, or when what follows is not this number."""
+    shown, want = _as_written(shown), _bare(number)
+    if sum(c.isdigit() for c in want) < 5:
+        return ""
+    return next((shown[:i] for i in range(1, len(shown)) if re.fullmatch(_PREFIX, shown[:i])
+                 and not shown[i].isspace() and _bare(shown[i:]) == want), "")
+
+
+def without_prefix(number: str, text: str) -> str:
+    """The text with such a prefix taken away wherever it stands directly before this number."""
+    toks = [re.escape(t) for t in re.split(r"[^A-Z0-9]+", str(number or "").upper()) if t]
+    if sum(c.isdigit() for c in _bare(number)) < 5:
+        return str(text or "")
+    return re.sub(r"(?i)(?<![A-Z0-9/\-.&])" + _PREFIX + "(?=" + r"[^A-Z0-9\n]{0,4}?".join(toks) + "(?![A-Z0-9]))", " ", str(text or ""))
+
+
+def pi_number_forms(number: str, text: str, ocr: bool = False) -> list:
+    """Every way this number stands in a text, with its own punctuation, in reading order. The field read by the
+    parser has lost its commas and end dots, so the text itself is looked at. A comma, colon or semicolon with
+    more text after it separates two things ("PI-222/26, 26/12/2026") and is not part of the number; at the end
+    of a row it is. A number inside a longer one ("IDT/PI/211226") is not this number. ``ocr``: I/1/l and O/0 are
+    the same, and spaces, which a scan loses and invents, are left out."""
+    toks = [t for t in re.split(r"[^A-Z0-9]+", str(number or "").upper()) if t]
+    if sum(map(len, toks)) < 4:
+        return []
+    lit = lambda t: (" ?" if ocr else "").join(         # a scan also tears a number apart: "211 226-6520"
+        "[I1L]" if ocr and c in "I1L" else "[O0]" if ocr and c in "O0" else c for c in t)
+    # the parts can be joined or split differently: "PI-1234", "PI 1234", "PI1234"
+    pat = re.compile(r"(?<![A-Z0-9])(?<![A-Z0-9][/\-.])" + r"[^A-Z0-9\n]{0,4}?".join(map(lit, toks))
+                     + r"([^\sA-Z0-9]*)(?=(\s*\S)?)")
+    out = []
+    for row in str(text or "").upper().splitlines():
+        for m in pat.finditer(row):
+            end, rest = m.group(1), row[m.end():]
+            if rest[:1].strip():                         # goes on without a space: a longer number, unless the
+                if not re.search(r"[,;:|*()\[\]]", end):   # punctuation parts them ("1234,DATE")
+                    continue
+                end = re.split(r"[,;:|*()\[\]]", end)[0]
+            elif rest.strip():
+                end = end.rstrip(",;:")
+            end = re.sub(r"[^\x21-\x7e]|[*|\"']", "", end)
+            if ")" in end and "(" not in m.group(0)[:len(m.group(0)) - len(m.group(1))]:
+                end = end.split(")")[0]
+            form = m.group(0)[:len(m.group(0)) - len(m.group(1))] + end
+            out.append(re.sub(r"\s+", "" if ocr else " ", form))
+    if ocr:                                              # said with the letters of the number itself
+        fold = str.maketrans("I1LO0", "11100")
+        want = re.sub(r"\s+", "", _as_written(number))
+        out = [want if f.translate(fold) == want.translate(fold) else f for f in out]
+    return out
+
+
 def pi_number_in_text(number: str, text: str, ocr: bool = False) -> bool:
     """The complete PI number is printed in a document (spacing and punctuation may differ). Used
     only when the document's own PI number field could not be read. A number quoted as replaced,

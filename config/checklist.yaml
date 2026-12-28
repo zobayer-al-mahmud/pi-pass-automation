@@ -22,6 +22,10 @@ uom:
 
 # Mandatory pass criteria, verified in this order (revised PI pass criteria, Dec-2026):
 #   1 PI Number  2 Supplier Name  3 PI Date  4 Item Description  5 Total PI Amount
+#   6 Discount / Charge  7 Charges Add Up   (28 Dec 2026)
+# 6 compares the two documents: another amount or another discount rate is a mismatch. A charge that one side
+#   lists and the other has in its unit rate is the same money and is not counted twice.
+# 7 adds up each document on its own. One that contradicts itself is a Manual Review, never a send back.
 # A PI is PASSED only when ALL of these match. Anything mismatched, missing or unreadable in any
 # of them = SEND BACK. The other fields below are verified and reported as well; switching one of
 # these five off makes it report as NOT VERIFIED and still blocks the pass (never a silent pass).
@@ -31,6 +35,8 @@ mandatory_criteria:
   - pi_date
   - item_name          # Item Description (ERP item text vs the supplier PI)
   - total_amount       # Total PI Amount
+  - discount_charge    # the discount/charge amount both documents apply
+  - additional_charges # how each document handles it, and whether its own arithmetic holds
 
 # Name fragments of our own group — these are the BUYER on a supplier PI, never the supplier.
 own_company_names:
@@ -46,12 +52,14 @@ fields:
   construction:   {label: "Construction",     accessories: false, fabric: true,  check: false}
   fabric_width:   {label: "Fabric Width",     accessories: false, fabric: true,  check: false}
   gsm:            {label: "GSM",              accessories: false, fabric: true,  check: false}
-  # Only the five fields above decide (27 Dec 2026). Everything with check: false is ignored: it can neither
-  # fail a PI nor appear in a remark; the report mentions it for information where the documents differ.
+  # The five fields above plus discount_charge and additional_charges below decide (28 Dec 2026).
+  # Everything with check: false is ignored: it can neither fail a PI nor appear in a remark; the
+  # report mentions it for information where the documents differ.
   uom:            {label: "UOM",              accessories: true,  fabric: true,  check: false}
   item_quantity:  {label: "Total Quantity",   accessories: true,  fabric: true,  check: false}
   item_rate:      {label: "Item Rate",        accessories: true,  fabric: true,  check: false}
-  discount_charge: {label: "Discount / Charge", accessories: true, fabric: true, check: false}
+  discount_charge: {label: "Discount / Charge", accessories: true, fabric: true, check: true}
+  additional_charges: {label: "Charges Add Up", accessories: true, fabric: true, check: true}
   total_amount:   {label: "Total PI Amount",  accessories: true,  fabric: true,  check: true}
   currency:       {label: "Currency",         accessories: true,  fabric: true,  check: false}
   hs_code:        {label: "HS Code",           accessories: true,  fabric: true,  check: false}

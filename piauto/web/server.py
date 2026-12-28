@@ -23,6 +23,7 @@ import uuid
 from flask import (Flask, jsonify, request, session, redirect, url_for,
                    render_template, Response, abort, send_from_directory)
 
+from . import accounts
 from . import config_store as cs
 from ..erp.fixture_driver import FixtureERPDriver
 from ..runner import run_once
@@ -35,6 +36,7 @@ from .. import worker as wk
 from .. import actions
 from .. import execlog
 from .. import dashboard
+from .. import documents
 from ..erp import grid
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
@@ -42,7 +44,7 @@ app = Flask(__name__, template_folder="templates", static_folder="static")
 # it back, so alphabetising the keys here would rewrite checklist.yaml in a different order than the
 # criteria are verified in (and shuffle the Fields table in the UI).
 app.json.sort_keys = False
-app.config["SECRET_KEY"] = cs.secret_key()
+app.config["SECRET_KEY"] = accounts.secret_key()
 
 LOG_DIR = os.path.join(cs.ROOT, "logs")
 RUN_LOG = os.path.join(LOG_DIR, "run.jsonl")
@@ -69,12 +71,20 @@ def _read_runlog():
 
 # --- auth --------------------------------------------------------------------
 def login_required(fn):
+    """Only for an open session of an active account. Somebody whose password was set by another admin
+    can do nothing but choose a new one first."""
     @functools.wraps(fn)
     def wrap(*a, **k):
-        if not session.get("user"):
-            if request.path.startswith("/api/"):
+        api = request.path.startswith("/api/")
+        account = accounts.signed_in(session.get("user"), session.get("mark"))
+        if not account:
+            if api:
                 return jsonify({"error": "auth required"}), 401
             return redirect(url_for("login", next=request.path))
+        if account.get("temporary") and request.endpoint not in ("new_password", "api_password"):
+            if api:
+                return jsonify({"error": "Choose a new password first."}), 403
+            return redirect(url_for("new_password"))
         return fn(*a, **k)
     return wrap
 
@@ -83,17 +93,25 @@ def login_required(fn):
 def login():
     if request.method == "POST":
         data = request.form or request.json or {}
-        if cs.verify_login(data.get("username", ""), data.get("password", "")):
-            session["user"] = data.get("username")
+        account = accounts.sign_in(data.get("username"), data.get("password"))
+        if account:
+            session["user"], session["mark"] = account["username"], account["session"]
             session.permanent = True
             nxt = request.args.get("next") or url_for("index")
             if request.is_json:
-                return jsonify({"ok": True, "next": nxt, "must_change": cs.ensure_admin().get("must_change", False)})
+                return jsonify({"ok": True, "next": nxt, "must_change": bool(account.get("must_change"))})
             return redirect(nxt)
         if request.is_json:
             return jsonify({"error": "invalid credentials"}), 401
-        return render_template("login.html", error="Invalid credentials"), 401
-    return render_template("login.html", error=None)
+        return render_template("login.html", error="Invalid credentials", first=accounts.default_password_in_use()), 401
+    return render_template("login.html", error=None, first=accounts.default_password_in_use())
+
+
+@app.route("/password")
+@login_required
+def new_password():
+    """Where somebody lands who signs in with a password that another admin has set."""
+    return render_template("login.html", change=session["user"], least=accounts.MIN_PASSWORD)
 
 
 @app.route("/logout")
@@ -947,6 +965,7 @@ def api_stream(exec_id=None):
     ``since`` lets a reconnecting client (page refresh) resume with no loss or duplication."""
     exec_id = exec_id or _active_exec_id()
     since = int(request.args.get("since", 0))
+    who = session.get("user"), session.get("mark")
 
     def gen():
         last, sent, quiet = since, None, 0.0
@@ -955,6 +974,8 @@ def api_stream(exec_id=None):
             return
         deadline = time.time() + 1800           # safety cap; the browser reconnects and resumes
         while time.time() < deadline:
+            if not accounts.signed_in(*who):    # disabled, deleted or given another password meanwhile
+                return
             try:
                 meta = execlog.read_meta(exec_id)   # before the events, so 'done' is never early
                 for ev in execlog.read_events(exec_id, since_seq=last):
@@ -1174,22 +1195,71 @@ def api_status():
         if lines:
             last = json.loads(lines[-1]).get("run_id")
     return jsonify({"settings": s, "register_count": len(reg), "last_run_id": last,
-                    "must_change_password": cs.ensure_admin().get("must_change", False)})
+                    "must_change_password": accounts.must_change(session["user"])})
+
+
+# --- accounts ----------------------------------------------------------------
+# Changes are accepted by POST with a JSON body only. A page of another site cannot send that with the
+# user's cookie: the browser asks this server first, and it never allows it.
+def _json_body() -> dict:
+    body = request.get_json()                # 415 for anything that is not JSON
+    if not isinstance(body, dict):
+        abort(400)
+    return body
+
+
+@app.errorhandler(accounts.AccountError)
+def account_error(e):
+    return jsonify({"error": str(e)}), 400
+
+
+def _accounts_view():
+    return jsonify({"me": session["user"], "accounts": accounts.overview(), "changes": accounts.changes()})
 
 
 @app.route("/api/account/password", methods=["POST"])
 @login_required
 def api_password():
-    body = request.json or {}
-    new = body.get("new_password", "")
-    if len(new) < 4:
-        return jsonify({"error": "password too short"}), 400
-    cs.set_password(new)
+    session["mark"] = accounts.change_own_password(session["user"], _json_body().get("new_password"))
     return jsonify({"ok": True})
 
 
+@app.route("/api/accounts", methods=["GET", "POST"])
+@login_required
+def api_accounts():
+    """All accounts and the latest changes, or a new account: {"username", "password"}."""
+    if request.method == "POST":
+        body = _json_body()
+        accounts.create(body.get("username"), body.get("password"), session["user"])
+    return _accounts_view()
+
+
+@app.route("/api/accounts/reset", methods=["POST"])
+@login_required
+def api_accounts_reset():
+    body = _json_body()
+    accounts.reset_password(body.get("username"), body.get("password"), session["user"])
+    return _accounts_view()
+
+
+@app.route("/api/accounts/active", methods=["POST"])
+@login_required
+def api_accounts_active():
+    body = _json_body()
+    if not isinstance(body.get("active"), bool):
+        return jsonify({"error": "active must be true or false"}), 400
+    accounts.set_active(body.get("username"), body["active"], session["user"])
+    return _accounts_view()
+
+
+@app.route("/api/accounts/delete", methods=["POST"])
+@login_required
+def api_accounts_delete():
+    accounts.delete(_json_body().get("username"), session["user"])
+    return _accounts_view()
+
+
 def main(argv=None):
-    cs.ensure_admin()
     p = argparse.ArgumentParser(prog="piauto.web")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8750)
@@ -1197,6 +1267,7 @@ def main(argv=None):
     args = p.parse_args(argv)
     print(f"\n  P.I Pass Automation — superadmin panel")
     print(f"  Open http://{args.host}:{args.port}   (default login: admin / admin)\n")
+    documents.start()                        # downloaded Previews and attachments older than 7 days
     # threaded=True so a live SSE stream (the live dashboard/logs) doesn't block other requests.
     app.run(host=args.host, port=args.port, debug=args.debug, threaded=True)
 

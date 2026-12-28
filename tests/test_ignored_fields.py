@@ -31,9 +31,10 @@ def _run(att, cfg=CFG, erp=None):
 
 
 def test_the_settings_ignore_unit_and_unit_price():
-    assert ignored(CFG) == {"uom", "item_rate", "item_quantity", "discount_charge", "currency", "hs_code", "consumption",
+    assert ignored(CFG) == {"uom", "item_rate", "item_quantity", "currency", "hs_code", "consumption",
                             "construction", "fabric_width", "gsm"}
-    assert CFG["mandatory_criteria"] == ["pi_number", "supplier_name", "pi_date", "item_name", "total_amount"]
+    assert CFG["mandatory_criteria"] == ["pi_number", "supplier_name", "pi_date", "item_name", "total_amount",
+                                         "discount_charge", "additional_charges"]     # the last two since 28 Dec 2026
 
 
 @pytest.mark.parametrize("unit,rate", [("YDS", 0.75), ("KG", 0.95), ("YDS", 75.0), ("", None)])

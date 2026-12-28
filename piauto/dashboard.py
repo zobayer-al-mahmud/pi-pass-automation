@@ -25,7 +25,7 @@ CATEGORIES = (("pi_number", "PI Number"), ("supplier_name", "Supplier"), ("pi_da
 _LABELS = {"PI Number": "pi_number", "Supplier Name": "supplier_name", "PI Date": "pi_date",
            "Item Description": "item_name", "Total Quantity": "item_quantity",
            "Item Rate": "item_rate", "Total PI Amount": "total_amount",
-           "Discount / Charge": "discount_charge", "Currency": "currency", "UOM": "uom",
+           "Discount / Charge": "discount_charge", "Charges Add Up": "additional_charges", "Currency": "currency", "UOM": "uom",
            "HS Code": "hs_code", "GSM": "gsm", "Construction": "construction",
            "Fabric Width": "fabric_width", "Consumption": "consumption"}
 VERDICT = {"matched": "passed", "mismatched": "sent_back", "review": "manual_review", "failed": "not_completed"}

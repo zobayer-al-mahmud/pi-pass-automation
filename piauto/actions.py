@@ -223,7 +223,13 @@ def _saved(p: dict, side: str, cap_dir: str) -> str:
     msg = ((p.get("stages") or {}).get(f"{side}_opened") or {}).get("message") or ""
     m = re.match(r"Saved (?:as|file) (.+)", msg)
     path = os.path.join(cap_dir, os.path.basename(m.group(1).strip())) if m else ""
-    return path if path and os.path.isfile(path) else ""
+    if not path or not os.path.isfile(path):
+        return ""
+    # Downloads are deleted after some days (documents.py) and their name is then free again: a file that is
+    # newer than this check belongs to a later one.
+    if p.get("finished") and os.path.getmtime(path) > datetime.fromisoformat(p["finished"]).timestamp():
+        return ""
+    return path
 
 
 NOT_FOUND = "The saved documents were not found. Check this PI again first"

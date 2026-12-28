@@ -11,9 +11,12 @@ import types
 
 
 def run(preview_src, attachment_src, save_dir, *, pi="CY261211", direct=None, preview_opens=True,
-        on_action=None, st=None, lag=0.0, files=1, previous="CY261210", dialog=True):
+        on_action=None, st=None, lag=0.0, files=1, previous="CY261210", dialog=True, reads_as=None):
     """Returns (pairs, seconds, clicks, steps). ``direct``: (report id, entry no) already known.
-    ``on_action(st)`` is called before every click and key; ``st["screen"]`` is the ERP screen shown."""
+    ``on_action(st)`` is called before every click and key; ``st["screen"]`` is the ERP screen shown.
+
+    ``reads_as`` is what the register's tiny "Display" field is READ as once the search has run, when
+    that differs from the PI number itself -- the real screen mangles slashed numbers badly."""
     from piauto import control
     from piauto.erp import capture as cap, grid, httpcapture, resolver
     st = {} if st is None else st
@@ -79,7 +82,7 @@ def run(preview_src, attachment_src, save_dir, *, pi="CY261211", direct=None, pr
         act()
         st["keys"] += presses
         if key == "enter" and st["clicks"] and st["clicks"][-1] == "pi_filter_box":
-            later(lambda wanted=st["typed"]: st.__setitem__("selected", wanted))
+            later(lambda wanted=(reads_as or st["typed"]): st.__setitem__("selected", wanted))
         spend((0.1 if _pause else 0) + interval * presses)
 
     def open_row(*a, **k):

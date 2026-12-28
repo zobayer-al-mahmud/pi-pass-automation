@@ -118,6 +118,15 @@ def stage_counts(pis: list) -> dict:
     }
 
 
+def _another_number(p: dict) -> bool:
+    """The PI numbers differ, and not only in a dot or a comma: that would be this PI, written differently."""
+    from .parse.normalize import pi_numbers_punctuation_only
+    if "pi_number" not in (p.get("mismatch_fields") or []):
+        return False
+    c = next((c for c in p.get("checks") or [] if c.get("key") == "pi_number"), {})
+    return not pi_numbers_punctuation_only(c.get("erp"), c.get("pi"))
+
+
 def retryable(p: dict) -> bool:
     """A PI whose check did not complete: it failed, was cut off, or one of its two documents could
     not be opened, read or validated. A genuine mismatch between two good documents is not a failure,
@@ -125,7 +134,7 @@ def retryable(p: dict) -> bool:
     if p.get("status") in (PI_FAILED, PI_STOPPED, PI_REVIEW):      # review: a better copy may be there now
         return True
     st = p.get("stages") or {}
-    return p.get("status") == PI_MISMATCHED and ("pi_number" in (p.get("mismatch_fields") or []) or any(
+    return p.get("status") == PI_MISMATCHED and (_another_number(p) or any(
         st.get(f"{side}_{k}", {}).get("state") == "failed"
         for side in ("preview", "attachment") for k in ("opening", "opened", "extracted", "validated")))
 

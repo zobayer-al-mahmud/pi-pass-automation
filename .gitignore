@@ -8,7 +8,7 @@ venv/
 
 # Secrets and internal addresses: never commit
 .env
-config/admin.yaml
+config/admin.yaml*
 config/settings.yaml
 config/actions.yaml
 

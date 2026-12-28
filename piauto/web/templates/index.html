@@ -2,10 +2,20 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Superadmin · P.I Pass Automation</title>
+<script>try{ if(localStorage.theme==="light") document.documentElement.dataset.theme="light"; }catch(_){}</script>
 <style>
-  :root { color-scheme: light dark; --bg:#0b1220; --panel:#111827; --panel2:#0f172a;
+  :root { color-scheme:dark; --bg:#0b1220; --panel:#111827; --panel2:#0f172a;
     --border:#1f2937; --text:#e2e8f0; --muted:#94a3b8; --blue:#3b82f6; --green:#22c55e;
-    --amber:#f59e0b; --red:#ef4444; }
+    --amber:#f59e0b; --red:#ef4444; --link:#93c5fd; --warn:#fcd34d; --bad:#fca5a5; --good:#86efac;
+    --ok-bg:#14532d; --ok:#bbf7d0; --mid-bg:#78350f; --mid:#fde68a; --err-bg:#7f1d1d; --err:#fecaca;
+    --on-bg:#1e3a8a; --on:#bfdbfe; --off-bg:#1f2937; --off:#a9b6c8; --rev-bg:#4c1d95; --rev:#ddd6fe;
+    --console:#060b16; --stage:#7dd3fc; --pin:#c4b5fd; --dim:#64748b; }
+  :root[data-theme=light] { color-scheme:light; --bg:#f4f6fa; --panel:#ffffff; --panel2:#edf1f6;
+    --border:#d3dbe6; --text:#0f172a; --muted:#51607a; --blue:#2563eb; --green:#16a34a;
+    --amber:#d97706; --red:#dc2626; --link:#1d4ed8; --warn:#92400e; --bad:#b91c1c; --good:#166534;
+    --ok-bg:#dcfce7; --ok:#166534; --mid-bg:#fef3c7; --mid:#92400e; --err-bg:#fee2e2; --err:#991b1b;
+    --on-bg:#dbeafe; --on:#1e40af; --off-bg:#e2e8f0; --off:#475569; --rev-bg:#ede9fe; --rev:#5b21b6;
+    --console:#ffffff; --stage:#0369a1; --pin:#6d28d9; --dim:#5b6980; }
   * { box-sizing:border-box; }
   body { margin:0; font-family:-apple-system,Segoe UI,Roboto,system-ui,sans-serif;
     background:var(--bg); color:var(--text); display:flex; min-height:100vh; }
@@ -41,8 +51,8 @@
   td { padding:7px 8px; border-bottom:1px solid var(--panel2); vertical-align:middle; }
   .row { display:flex; gap:14px; flex-wrap:wrap; } .row > div { flex:1; min-width:180px; }
   .chip { padding:2px 10px; border-radius:999px; font-size:11px; font-weight:700; }
-  .PASS { background:#14532d; color:#bbf7d0; } .SEND_BACK { background:#78350f; color:#fde68a; }
-  .ERROR { background:#7f1d1d; color:#fecaca; }
+  .PASS { background:var(--ok-bg); color:var(--ok); } .SEND_BACK { background:var(--mid-bg); color:var(--mid); }
+  .ERROR { background:var(--err-bg); color:var(--err); }
   .toast { position:fixed; bottom:20px; right:20px; background:var(--panel); border:1px solid var(--border);
     padding:12px 16px; border-radius:10px; font-size:13px; box-shadow:0 10px 30px rgba(0,0,0,.4);
     opacity:0; transform:translateY(10px); transition:.2s; }
@@ -50,7 +60,7 @@
   .switch { display:inline-flex; align-items:center; gap:8px; }
   .mono { font-family:ui-monospace,Consolas,monospace; }
   .mini { color:var(--muted); font-size:12px; }
-  .banner { background:#78350f; color:#fde68a; padding:10px 14px; border-radius:10px; margin-bottom:16px; font-size:13px; }
+  .banner { background:var(--mid-bg); color:var(--mid); padding:10px 14px; border-radius:10px; margin-bottom:16px; font-size:13px; }
   iframe { width:100%; height:72vh; border:1px solid var(--border); border-radius:12px; background:#fff; }
   .toolbar { display:flex; gap:10px; align-items:center; margin-bottom:14px; flex-wrap:wrap; }
   main { max-width:1180px; }
@@ -61,16 +71,16 @@
   tr.sel { background:rgba(59,130,246,.12); }
   .pager { display:flex; gap:8px; align-items:center; margin-top:10px; font-size:12px; color:var(--muted); flex-wrap:wrap; }
   .pill { padding:2px 9px; border-radius:999px; font-size:11px; font-weight:700; }
-  .st-pending{ background:#1f2937; color:#94a3b8; } .st-processing{ background:#1e3a8a; color:#bfdbfe; animation:pulse 1s infinite; }
-  .st-matched{ background:#14532d; color:#bbf7d0; } .st-mismatched{ background:#78350f; color:#fde68a; } .st-failed{ background:#7f1d1d; color:#fecaca; }
-  .console { height:56vh; overflow:auto; background:#060b16; border:1px solid var(--border); border-radius:10px; padding:10px 12px; font-family:ui-monospace,Consolas,monospace; font-size:12px; }
+  .st-pending{ background:var(--off-bg); color:var(--off); } .st-processing{ background:var(--on-bg); color:var(--on); animation:pulse 1s infinite; }
+  .st-matched{ background:var(--ok-bg); color:var(--ok); } .st-mismatched{ background:var(--mid-bg); color:var(--mid); } .st-failed{ background:var(--err-bg); color:var(--err); }
+  .console { height:56vh; overflow:auto; background:var(--console); border:1px solid var(--border); border-radius:10px; padding:10px 12px; font-family:ui-monospace,Consolas,monospace; font-size:12px; }
   .lg { padding:3px 6px; border-radius:6px; display:block; border-left:3px solid transparent; margin-bottom:2px; white-space:pre-wrap; cursor:pointer; }
   .lg:hover { background:rgba(148,163,184,.06); }
-  .lg .tms { color:#64748b; } .lg .stg { color:#7dd3fc; } .lg .pin { color:#c4b5fd; }
-  .lg.INFO { border-color:#334155; } .lg.SUCCESS { border-color:var(--green); } .lg.SUCCESS .msg{ color:#86efac; }
-  .lg.WARNING { border-color:var(--amber); } .lg.WARNING .msg{ color:#fcd34d; }
-  .lg.ERROR { border-color:var(--red); } .lg.ERROR .msg{ color:#fca5a5; }
-  .lg .det { display:none; color:#64748b; margin:4px 0 2px 14px; } .lg.open .det{ display:block; }
+  .lg .tms { color:var(--dim); } .lg .stg { color:var(--stage); } .lg .pin { color:var(--pin); }
+  .lg.INFO { border-color:#334155; } .lg.SUCCESS { border-color:var(--green); } .lg.SUCCESS .msg{ color:var(--good); }
+  .lg.WARNING { border-color:var(--amber); } .lg.WARNING .msg{ color:var(--warn); }
+  .lg.ERROR { border-color:var(--red); } .lg.ERROR .msg{ color:var(--bad); }
+  .lg .det { display:none; color:var(--dim); margin:4px 0 2px 14px; } .lg.open .det{ display:block; }
   /* live loading screen (shown while a run is in progress) */
   .loader { display:none; align-items:center; gap:14px; background:linear-gradient(90deg,rgba(59,130,246,.14),rgba(59,130,246,.02));
     border:1px solid var(--blue); border-radius:12px; padding:14px 18px; margin-bottom:14px; }
@@ -90,7 +100,7 @@
   .histrow td { font-size:12px; }
   /* overview + live processing */
   main { max-width:1480px; min-width:0; }
-  a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline:2px solid #93c5fd; outline-offset:2px; }
+  a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline:2px solid var(--link); outline-offset:2px; }
   .head { display:flex; justify-content:space-between; align-items:flex-end; gap:16px; flex-wrap:wrap; margin-bottom:20px; }
   .head h2 { font-size:22px; letter-spacing:-.01em; } .head .lead { margin:0; }
   .ptitle { display:flex; justify-content:space-between; align-items:baseline; gap:12px; margin-bottom:14px; flex-wrap:wrap; }
@@ -105,20 +115,20 @@
   .dot { width:8px; height:8px; border-radius:50%; flex:none; background:var(--muted); }
   .dot.g { background:var(--green); } .dot.a { background:var(--amber); } .dot.r { background:var(--red); } .dot.b { background:var(--blue); }
   .grid2 { display:grid; grid-template-columns:minmax(0,1.75fr) minmax(0,1fr); gap:16px; align-items:start; }
-  .link { background:none; border:0; padding:0; color:#93c5fd; font-size:12.5px; font-weight:600; cursor:pointer; text-decoration:none; }
+  .link { background:none; border:0; padding:0; color:var(--link); font-size:12.5px; font-weight:600; cursor:pointer; text-decoration:none; }
   .link:hover { text-decoration:underline; filter:none; }
   .num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; } th.num { text-align:right; }
   .scroll { overflow-x:auto; }
   .tag { display:inline-flex; align-items:center; gap:5px; padding:2px 9px; border-radius:999px; font-size:11.5px; font-weight:600; white-space:nowrap; }
-  .tag.passed,.tag.done { background:#14532d; color:#bbf7d0; } .tag.sent_back,.tag.mismatch { background:#78350f; color:#fde68a; }
-  .tag.not_completed,.tag.failed { background:#7f1d1d; color:#fecaca; } .tag.active { background:#1e3a8a; color:#bfdbfe; }
-  .tag.waiting,.tag.skipped { background:#1f2937; color:#a9b6c8; } .tag.review,.tag.manual_review { background:#4c1d95; color:#ddd6fe; } .dot.v { background:#a78bfa; }
+  .tag.passed,.tag.done { background:var(--ok-bg); color:var(--ok); } .tag.sent_back,.tag.mismatch { background:var(--mid-bg); color:var(--mid); }
+  .tag.not_completed,.tag.failed { background:var(--err-bg); color:var(--err); } .tag.active { background:var(--on-bg); color:var(--on); }
+  .tag.waiting,.tag.skipped { background:var(--off-bg); color:var(--off); } .tag.review,.tag.manual_review { background:var(--rev-bg); color:var(--rev); } .dot.v { background:#a78bfa; }
   .hb { display:grid; grid-template-columns:120px minmax(0,1fr) 34px; gap:10px; align-items:center; padding:6px 0; font-size:13px; }
   .hb .trk { height:10px; } .hb .fil { height:10px; background:var(--blue); border-radius:0 4px 4px 0; min-width:2px; }
   .hb .fil.zero { background:var(--border); } .hb .v { text-align:right; font-variant-numeric:tabular-nums; }
   .empty { padding:26px 12px; text-align:center; color:var(--muted); font-size:13px; } .empty b { display:block; color:var(--text); margin-bottom:4px; font-size:14px; }
   .act { padding:11px 0; border-bottom:1px solid var(--border); font-size:13px; } .act:last-child { border-bottom:0; padding-bottom:0; } .act:first-child { padding-top:0; }
-  .act .top { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; } .act .err { color:#fca5a5; font-size:12px; margin-top:4px; }
+  .act .top { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; } .act .err { color:var(--bad); font-size:12px; margin-top:4px; }
   .quick { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }
   .quick button { text-align:left; background:var(--panel2); border:1px solid var(--border); padding:14px 16px; color:var(--text); }
   .quick button:hover { border-color:var(--blue); filter:none; } .quick span { display:block; color:var(--muted); font-weight:400; font-size:12px; margin-top:3px; }
@@ -134,9 +144,9 @@
   .tl { list-style:none; margin:4px 0 0; padding:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(6,auto); grid-auto-flow:column; gap:0 28px; }
   .tl li { display:grid; grid-template-columns:22px minmax(0,1fr) auto; gap:9px; padding:7px 0; border-bottom:1px solid var(--border); font-size:12.5px; }
   .tl .ic { width:20px; height:20px; border-radius:50%; display:grid; place-items:center; font-size:11px; font-weight:700; background:#334155; color:#e2e8f0; }
-  .tl .done .ic { background:#166534; color:#dcfce7; } .tl .failed .ic { background:#b91c1c; color:#fff; } .tl .mismatch .ic { background:#b45309; color:#fff; } .tl .review .ic { background:#7c3aed; color:#fff; } .tl .review .m { color:#ddd6fe; }
+  .tl .done .ic { background:#166534; color:#dcfce7; } .tl .failed .ic { background:#b91c1c; color:#fff; } .tl .mismatch .ic { background:#b45309; color:#fff; } .tl .review .ic { background:#7c3aed; color:#fff; } .tl .review .m { color:var(--rev); }
   .tl .active .ic { background:#2563eb; color:#fff; animation:pulse 1s infinite; } .tl .waiting, .tl .skipped { color:var(--muted); }
-  .tl .m { color:var(--muted); font-size:12px; overflow-wrap:anywhere; } .tl .failed .m { color:#fca5a5; } .tl .mismatch .m { color:#fcd34d; }
+  .tl .m { color:var(--muted); font-size:12px; overflow-wrap:anywhere; } .tl .failed .m { color:var(--bad); } .tl .mismatch .m { color:var(--warn); }
   .tl .t { color:var(--muted); font-size:11.5px; text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
   .xbox { padding:6px 8px 14px; }
   @media (max-width:1180px) { .kpis { grid-template-columns:repeat(3,minmax(0,1fr)); } .grid2 { grid-template-columns:minmax(0,1fr); } }
@@ -158,6 +168,9 @@
   .actpick { display:inline-flex; align-items:center; gap:7px; font-size:12.5px; cursor:pointer; margin:0; color:var(--text); white-space:nowrap; }
   .actwhy { white-space:normal; max-width:210px; } #actSum { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:14px; }
   details.adv { margin-top:16px; } details.adv summary { cursor:pointer; color:var(--muted); font-size:13px; padding:8px 0; }
+  .logout.theme { background:none; border:0; text-align:left; font-weight:400; font-family:inherit; }
+  .logout:hover { color:var(--text); }
+  #accRows td { vertical-align:middle; } #accRows .chips { justify-content:flex-end; flex-wrap:nowrap; } #accRows .chips button { white-space:nowrap; }
 </style></head>
 <body>
 <aside>
@@ -170,9 +183,10 @@
     <a data-s="checklist">Checklist &amp; tolerances</a>
     <a data-s="suppliers">Supplier profiles</a>
     <a data-s="settings">Settings</a>
-    <a data-s="account">Account</a>
+    <a data-s="account">Accounts</a>
   </nav>
   <div class="spacer"></div>
+  <button class="logout theme" id="themeBtn" onclick="switchTheme()"></button>
   <a class="logout" href="/logout">Sign out ({{ user }})</a>
 </aside>
 <main>
@@ -306,7 +320,7 @@
         <span class="spacer" style="flex:1"></span>
         <button id="procBtn" onclick="processSelected()">▶ Process selected</button>
         <span class="mini" id="piMsg"></span>
-        <span class="mini" id="procNote" role="status" style="color:#fcd34d"></span>
+        <span class="mini" id="procNote" role="status" style="color:var(--warn)"></span>
       </div>
       <div class="row" style="margin-bottom:4px">
         <div style="max-width:420px">
@@ -443,13 +457,30 @@
     <button onclick="saveSettings()">Save settings</button>
   </section>
 
-  <!-- ACCOUNT -->
+  <!-- ACCOUNTS -->
   <section class="section" id="account">
-    <h2>Account</h2><div class="lead">Change the superadmin password.</div>
-    <div class="panel" style="max-width:420px">
-      <label>New password</label><input id="pw1" type="password">
-      <label>Confirm password</label><input id="pw2" type="password">
-      <div style="margin-top:16px"><button onclick="changePw()">Update password</button></div>
+    <h2>Accounts</h2><div class="lead">Who can sign in to this panel. All accounts have the same rights.</div>
+    <div class="panel"><div class="ptitle"><b>Admin accounts</b></div>
+      <div class="scroll"><table><thead><tr><th>Username</th><th>Status</th><th>Created</th><th></th></tr></thead>
+        <tbody id="accRows"></tbody></table></div>
+    </div>
+    <div class="row">
+      <form class="panel" style="flex:1;min-width:280px" onsubmit="createAccount();return false"><b>New account</b>
+        <label for="accName">Username</label><input id="accName" autocomplete="off" maxlength="40">
+        <label for="accPw">First password</label><input id="accPw" autocomplete="off">
+        <div class="mini" style="margin-top:8px">Give this password to the person. They must choose their own when they first sign in.</div>
+        <div style="margin-top:16px"><button>Create account</button></div>
+      </form>
+      <form class="panel" style="flex:1;min-width:280px" onsubmit="changePw();return false"><b>Your password</b>
+        <label for="pw1">New password</label><input id="pw1" type="password" autocomplete="new-password">
+        <label for="pw2">Confirm password</label><input id="pw2" type="password" autocomplete="new-password">
+        <div class="mini" style="margin-top:8px">Your other open sessions will be signed out.</div>
+        <div style="margin-top:16px"><button>Update password</button></div>
+      </form>
+    </div>
+    <div class="panel"><div class="ptitle"><b>Account changes</b><span class="mini">The latest 100</span></div>
+      <div class="tbl-wrap" style="max-height:40vh"><table><thead><tr><th>Time</th><th>Account</th><th>Change</th><th>By</th></tr></thead>
+        <tbody id="accLog"></tbody></table></div>
     </div>
   </section>
 </main>
@@ -459,7 +490,7 @@
   <div id="actSum"></div>
   <div class="tbl-wrap" id="actTbl" style="max-height:46vh;margin-top:14px"><table><thead><tr><th style="width:28px"><input type="checkbox" id="actAll" aria-label="Select every PI with a clear result" onclick="tickActions(this.checked)"></th><th>PI Number</th><th>Check result</th><th>ERP task</th><th>Remarks</th></tr></thead><tbody id="actRows"></tbody></table></div>
   <div id="actManual"></div>
-  <div class="mini" id="actWarn" style="margin-top:14px;color:#fcd34d">This changes the PIs in the ERP and cannot be undone from this panel. Keep the PI Register open with the submitted list, and leave the mouse and keyboard alone until it has finished.</div>
+  <div class="mini" id="actWarn" style="margin-top:14px;color:var(--warn)">This changes the PIs in the ERP and cannot be undone from this panel. Keep the PI Register open with the submitted list, and leave the mouse and keyboard alone until it has finished.</div>
   <div class="toolbar" id="actOff" style="display:none;margin:14px 0 0;flex-wrap:nowrap"><span role="status" style="font-size:13px;flex:1"><b>Automated PI actions are OFF.</b> Switch them ON to be able to confirm. From then on every new check is also acted on at once.</span><button id="actOn" style="white-space:nowrap" onclick="switchActions(true)">Switch ON</button></div>
   <div class="foot"><button class="ghost" onclick="$('#actDlg').close()">Cancel</button><button id="actGo" onclick="confirmActions(this)" disabled></button></div>
 </dialog>
@@ -469,6 +500,13 @@
     <ul style="margin:8px 0;padding-left:20px"><li>PASS becomes PI Verified By Team ERP, without remarks.</li><li>MISMATCH becomes PI Send Back To Merchant, with the remark for that PI.</li><li>Manual Review and every uncertain result is left to you.</li></ul>
     This cannot be undone from the panel. PIs that were already checked are not touched.</div>
   <div class="foot"><button class="ghost" onclick="$('#onDlg').close()">Cancel</button><button onclick="$('#onDlg').close();setActions(true)">Switch ON</button></div>
+</dialog>
+<dialog id="accDlg" aria-labelledby="accTitle" style="width:min(460px,94vw)">
+  <form onsubmit="confirmAccount();return false">
+    <h3 id="accTitle"></h3><div id="accText" style="font-size:14px;line-height:1.6"></div>
+    <div id="accNew"><label for="accNewPw">New password</label><input id="accNewPw" autocomplete="off"></div>
+    <div class="foot"><button type="button" class="ghost" onclick="$('#accDlg').close()">Cancel</button><button id="accGo"></button></div>
+  </form>
 </dialog>
 <div class="toast" id="toast"></div>
 
@@ -486,6 +524,12 @@ async function api(path, method="GET", body){
 }
 function toast(msg){ const t=$("#toast"); t.textContent=msg; t.classList.add("show"); setTimeout(()=>t.classList.remove("show"),2200); }
 
+// light or dark, remembered in this browser
+function drawTheme(){ $("#themeBtn").textContent=document.documentElement.dataset.theme==="light"?"Dark mode":"Light mode"; }
+function switchTheme(){ const d=document.documentElement.dataset; if(d.theme==="light") delete d.theme; else d.theme="light";
+  try{ localStorage.theme=d.theme||"dark"; }catch(_){} drawTheme(); }
+drawTheme();
+
 // nav
 document.querySelectorAll("#nav a").forEach(a=>a.onclick=()=>{
   document.querySelectorAll("#nav a").forEach(x=>x.classList.remove("active"));
@@ -497,6 +541,7 @@ document.querySelectorAll("#nav a").forEach(a=>a.onclick=()=>{
   else if(s==="dashboard") loadDashboard();
   else if(s==="pis"){ loadPis(); loadLive(); }
   else if(s==="logs") loadLogs();
+  else if(s==="account") loadAccounts();
 });
 function gotoSection(s){ const a=document.querySelector(`#nav a[data-s="${s}"]`); if(a) a.click(); }
 
@@ -504,7 +549,7 @@ function gotoSection(s){ const a=document.querySelector(`#nav a[data-s="${s}"]`)
 async function loadStatus(){
   const s = await api("/api/status");
   $("#pwbanner").innerHTML = s.must_change_password ?
-    '<div class="banner">You are using the default password. Change it in <b>Account</b>.</div>' : "";
+    '<div class="banner">You are using the default password. Change it in <b>Accounts</b>.</div>' : "";
 }
 const card=(n,l)=>`<div class="card"><div class="n">${n}</div><div class="l">${l}</div></div>`;
 const cardc=(n,l,c)=>`<div class="card"><div class="n" style="color:${c}">${n}</div><div class="l">${l}</div></div>`;
@@ -561,7 +606,7 @@ function renderRecords(){
   if(!DASH) return; const all=DASH.records, q=($("#recSearch").value||"").toLowerCase();
   $("#recChips").innerHTML=REC_FILTERS.map(([k,l])=>`<button class="ghost" aria-pressed="${REC.filter===k}" onclick="REC.filter='${k}';renderRecords()">${l} ${all.filter(r=>recMatch(r,k)).length}</button>`).join("");
   const rows=all.filter(r=>recMatch(r,REC.filter)&&(!q||(r.pi_number+" "+r.supplier).toLowerCase().includes(q)));
-  const name=k=>(DASH.mismatches.find(m=>m.key===k)||{}).label||({discount_charge:"Charge",currency:"Currency",uom:"UOM",hs_code:"HS code",attachment:"Attachment missing or unreadable"}[k]||k);
+  const name=k=>(DASH.mismatches.find(m=>m.key===k)||{}).label||({discount_charge:"Discount / charge",additional_charges:"Charges add up",currency:"Currency",uom:"UOM",hs_code:"HS code",attachment:"Attachment missing or unreadable"}[k]||k);
   $("#recRows").innerHTML=rows.map(r=>`<tr><td>${selBox("rec",r.retryable,r.exec_id,r.index,r.pi_number)}</td><td class="mono">${esc(r.pi_number)}</td><td>${esc(r.supplier)}</td><td style="white-space:nowrap">${esc(r.pi_date)}</td><td class="num">${usd(r.amount)}</td><td>${vtag(r.verdict)}</td>
     <td class="mini">${esc(["not_completed","manual_review"].includes(r.verdict)?r.remark:r.verdict==="passed"?"":r.mismatch_fields.map(name).join(", "))}</td><td class="mini" style="white-space:nowrap">${when(r.checked_at)}</td><td class="num" style="white-space:nowrap">${r.retryable||RETRY.jobs[rkey(r.exec_id,r.index)]?retryBtn(r.exec_id,r.index,r.pi_number)+" ":""}${reportLink(r)}</td></tr>`).join("")
     ||`<tr><td colspan="9">${emptyBox("No PI records here",q?"Nothing matches this search.":"Results appear after a validation run.")}</td></tr>`;
@@ -714,11 +759,52 @@ async function saveSettings(){
   await api("/api/config/settings","POST",ST); toast("Settings saved"); loadStatus();
 }
 
-// ---- account ----
+// ---- accounts ----
+let ACC=null;
+const ACC_WORDS={created:"Account created","password reset":"Password reset","password changed":"Changed their own password",disabled:"Disabled",enabled:"Enabled",deleted:"Account deleted"};
+async function loadAccounts(){ try{ drawAccounts(await api("/api/accounts")); }catch(e){ toast(e.message); } }
+function drawAccounts(d){
+  if(!d) return; ACC=d; const last=d.accounts.filter(a=>a.active).length===1;
+  $("#accRows").innerHTML=d.accounts.map((a,i)=>{ const own=a.username===d.me, only=a.active&&last, b=(k,t,off)=>`<button class="ghost" onclick="askAccount('${k}',${i})"${off?' disabled title="This is the last active account"':""}>${t}</button>`;
+    return `<tr><td><b>${esc(a.username)}</b>${own?' <span class="mini">(you)</span>':""}</td>
+      <td>${a.active?'<span class="tag done">Active</span>':'<span class="tag waiting">Disabled</span>'}${a.must_change?' <span class="tag mismatch">Password not changed yet</span>':""}</td>
+      <td class="mini">${a.created?when(a.created)+(a.created_by?" by "+esc(a.created_by):""):""}</td>
+      <td><div class="chips">${own?"":b("reset","Reset password")}${a.active?b("disable","Disable",only):b("enable","Enable")}${b("delete","Delete",only)}</div></td></tr>`; }).join("");
+  $("#accLog").innerHTML=d.changes.map(c=>`<tr><td style="white-space:nowrap">${when(c.ts)}</td><td>${esc(c.username)}</td><td>${esc(ACC_WORDS[c.action]||c.action)}</td><td>${esc(c.by)}</td></tr>`).join("")
+    ||'<tr><td colspan="4" class="empty">No changes yet</td></tr>';
+}
+async function createAccount(){
+  const username=$("#accName").value.trim();
+  try{ drawAccounts(await api("/api/accounts","POST",{username,password:$("#accPw").value}));
+    $("#accName").value=$("#accPw").value=""; toast("Account created"); }
+  catch(e){ toast(e.message); }
+}
+let ACC_ASK=null;
+function askAccount(kind,i){
+  const a=ACC.accounts[i], own=a.username===ACC.me?" This is your own account: you will be signed out.":"";
+  const say={reset:["Reset the password?","The current password stops working and open sessions of this account end. Give the new password to the person; they must choose their own when they sign in.","Reset password"],
+    disable:["Disable this account?","It can no longer sign in and its open sessions end. You can enable it again."+own,"Disable"],
+    enable:["Enable this account?","It can sign in again with its password.","Enable"],
+    delete:["Delete this account?","Its open sessions end. This cannot be undone. Runs and ERP actions keep the name of who started them."+own,"Delete"]}[kind];
+  ACC_ASK={kind,username:a.username}; $("#accTitle").textContent=say[0];
+  $("#accText").innerHTML=`<b>${esc(a.username)}</b><br>${say[1]}`; $("#accGo").textContent=say[2];
+  $("#accGo").className=kind==="delete"||kind==="disable"?"danger":""; $("#accNew").style.display=kind==="reset"?"":"none"; $("#accNewPw").value="";
+  $("#accDlg").showModal();
+}
+async function confirmAccount(){
+  const {kind,username}=ACC_ASK, b=$("#accGo"); b.disabled=true;
+  const [path,body,done]={reset:["reset",{username,password:$("#accNewPw").value},"Password reset"],disable:["active",{username,active:false},"Account disabled"],
+    enable:["active",{username,active:true},"Account enabled"],delete:["delete",{username},"Account deleted"]}[kind];
+  try{ const d=await api("/api/accounts/"+path,"POST",body); $("#accDlg").close();
+    if(username===ACC.me){ location.href="/login"; return; }
+    drawAccounts(d); toast(done); }
+  catch(e){ toast(e.message); }
+  finally{ b.disabled=false; }
+}
 async function changePw(){
   if($("#pw1").value!==$("#pw2").value) return toast("Passwords do not match");
   try{ await api("/api/account/password","POST",{new_password:$("#pw1").value});
-    $("#pw1").value=$("#pw2").value=""; toast("Password updated"); loadStatus(); }
+    $("#pw1").value=$("#pw2").value=""; toast("Password updated"); loadStatus(); loadAccounts(); }
   catch(e){ toast(e.message); }
 }
 
@@ -830,7 +916,7 @@ function updateLoader(c, state, cur, pis){
 }
 // Elapsed time of whatever is in progress; a stage far beyond its usual length is flagged as stuck.
 function tickSince(){ if(STREAM.meta&&STREAM.meta.state==="paused") return; document.querySelectorAll("[data-since]").forEach(e=>{ const s=(Date.now()-new Date(e.dataset.since))/1000;
-  if(!(s>=0)) return; e.textContent=s>90?dur(s)+" on this step, may be stuck":dur(s); e.style.color=s>90?"#fcd34d":""; }); }
+  if(!(s>=0)) return; e.textContent=s>90?dur(s)+" on this step, may be stuck":dur(s); e.style.color=s>90?"var(--warn)":""; }); }
 setInterval(tickSince,1000);
 
 // ================= live stream (feeds dashboard + logs) =================
@@ -894,7 +980,7 @@ function docTag(p,side){ const g=k=>p.stages[side+"_"+k].state;
   if(g("validated")==="active") return tag("active","Checking"); if(g("extracted")==="done") return tag("done","Read"); if(g("opened")==="done") return tag("done","Opened");
   return g("opened")==="skipped"?tag("skipped","Not reached"):tag("waiting","Waiting"); }
 const gapList=p=>Object.entries(p.gaps||{}).flatMap(([k,v])=>v.map(g=>(k==="preview"?"ERP Preview: ":"Supplier attachment: ")+g));
-const gapNote=p=>{ const g=gapList(p); return g.length?`<div class="mini" style="color:#fcd34d;margin-top:3px" title="${escAttr(g.join("\n"))}">${g.length} open point${g.length>1?"s":""}</div>`:""; };
+const gapNote=p=>{ const g=gapList(p); return g.length?`<div class="mini" style="color:var(--warn);margin-top:3px" title="${escAttr(g.join("\n"))}">${g.length} open point${g.length>1?"s":""}</div>`:""; };
 function readTag(p){ const a=p.stages.preview_extracted.state,b=p.stages.attachment_extracted.state, n=(a==="done")+(b==="done");
   if(a==="active"||b==="active") return tag("active","Reading "+(a==="active"?"Preview":"attachment"));
   if(a==="failed"||b==="failed") return tag("failed",n+" of 2 read"); if(n===2) return tag("done","2 of 2 read")+gapNote(p);
@@ -911,10 +997,10 @@ function timeline(p){
   const rows=(p.checks||[]).filter(c=>!c.ok||/Note:/.test(c.note||""));
   const diff=rows.length?`<div class="scroll" style="margin-top:14px"><table><thead><tr><th>Check</th><th>ERP Preview</th><th>Supplier attachment</th><th>Detail</th></tr></thead><tbody>`+
     rows.map(c=>`<tr><td style="white-space:nowrap">${esc(c.label)}${c.ok?" "+tag("waiting","Note only"):""}</td><td>${esc(c.erp.replace(/\.0$/,""))}</td><td>${esc(c.pi.replace(/\.0$/,""))}</td><td class="mini">${esc(c.note||"")}</td></tr>`).join("")+"</tbody></table></div>"
-    :(["failed","review"].includes(p.status)?`<div style="margin-top:12px;color:#fca5a5;font-size:12.5px">${esc(p.remark||"")}</div>`:"");
+    :(["failed","review"].includes(p.status)?`<div style="margin-top:12px;color:var(--bad);font-size:12.5px">${esc(p.remark||"")}</div>`:"");
   const [fix,noFix]=fixOf(p,STREAM.meta.pis.indexOf(p)), said=fix||noFix?`<div style="margin-top:12px;font-size:12.5px"><b>${fix?"Remark for the merchant:":"No remark:"}</b> ${esc(fix||noFix)}</div>`:"";
   return `<div class="mini">${p.started?"Started "+clock(p.started):""}${p.seconds!=null?" · took "+dur(p.seconds):""}${p.attempt>1?" · attempt "+p.attempt:""}${p.supplier?" · "+esc(p.supplier):""}${p.report?` · <a class="link" target="_blank" href="/api/executions/${encodeURIComponent(STREAM.meta.exec_id)}/pi/${STREAM.meta.pis.indexOf(p)}/report">View report</a>`:""}${p.evidence_dir?` · <a class="link" target="_blank" href="/api/executions/${encodeURIComponent(STREAM.meta.exec_id)}/pi/${STREAM.meta.pis.indexOf(p)}/evidence">Source evidence</a>`:""}${p.scan_dir?` · <a class="link" target="_blank" href="/api/executions/${encodeURIComponent(STREAM.meta.exec_id)}/pi/${STREAM.meta.pis.indexOf(p)}/scan">Scan and OCR readings</a>`:""}</div>
-    <ol class="tl">${ol}</ol>${(p.unclear||[]).map(u=>`<div style="margin-top:10px;font-size:12.5px;color:#fcd34d">${esc(u)}</div>`).join("")}${diff}${said}${gapList(p).length?`<div style="margin-top:12px;font-size:12.5px"><b>Not read or not fitting (for information):</b><ul style="margin:4px 0 0;padding-left:18px">${gapList(p).map(g=>`<li>${esc(g)}</li>`).join("")}</ul></div>`:""}${attempts(p)}`;
+    <ol class="tl">${ol}</ol>${(p.unclear||[]).map(u=>`<div style="margin-top:10px;font-size:12.5px;color:var(--warn)">${esc(u)}</div>`).join("")}${diff}${said}${gapList(p).length?`<div style="margin-top:12px;font-size:12.5px"><b>Not read or not fitting (for information):</b><ul style="margin:4px 0 0;padding-left:18px">${gapList(p).map(g=>`<li>${esc(g)}</li>`).join("")}</ul></div>`:""}${attempts(p)}`;
 }
 // ----- retry one failed PI -----
 const RETRY={jobs:{}};                                  // "exec|index" -> queued or running
@@ -944,9 +1030,13 @@ async function retryMany(items){
     const r=await api("/api/pis/retry","POST",items.length>1?{items}:items[0]), jobs=(r.jobs||[r.job]).map(j=>({id:j.job_id,exec_id:j.retry_of.exec_id,index:j.retry_of.index}));
     items.filter(x=>!jobs.some(j=>key(j)===key(x))).forEach(x=>delete RETRY.jobs[key(x)]);
     toast(`${jobs.length} ${jobs.length>1?"retries":"retry"} queued. Keep the PI Register open in the ERP.`+((r.skipped||[]).length?` ${r.skipped.length} skipped: ${r.skipped[0]}`:""));
-    let left=jobs, ran=new Set();
-    while(left.length){ await new Promise(x=>setTimeout(x,300)); let s; try{ s=await api("/api/worker/status"); }catch(_){ continue; }
-      if(!s) return;
+    let left=jobs, ran=new Set(), down=0;
+    while(left.length){ await new Promise(x=>setTimeout(x,300)); let s;
+      // A panel restart or a dropped request must not strand the rows: after ~15 s of no answer stop
+      // following them. The retry itself keeps running in the worker; the table picks it up again.
+      try{ s=await api("/api/worker/status"); }catch(_){ if(++down>50) break; continue; }
+      if(!s){ if(++down>50) break; continue; }
+      down=0;
       for(const j of [...left]){
         const on=s.running&&s.running.job_id===j.id;
         if(on&&RETRY.jobs[key(j)]!=="running"){ RETRY.jobs[key(j)]="running"; ran.add(j.id); openStreamFor(j.exec_id); LIVE.open.add(j.index); redraw(); }
@@ -957,9 +1047,11 @@ async function retryMany(items){
         if(STREAM.meta&&STREAM.meta.exec_id===j.exec_id) STREAM.meta=m;
         if(jobs.length===1) toast(p.pi_number+": "+({failed:"retry failed",stopped:"retry stopped"}[out]||out)+(out==="PASS"?"":". "+(p.short_remark||p.no_remark||p.remark||"")));
         redraw(); loadDashboard(); checkReport(); } }
-    if(jobs.length>1) toast(`Retry finished: ${res.PASS} PASS, ${res.MISMATCH} MISMATCH, ${res.REVIEW?res.REVIEW+" for manual review, ":""}${res.failed} failed`+(res.stopped?`, ${res.stopped} stopped`:"")+(res.left?`, ${res.left} not started`:""));
+    if(left.length) toast(`No answer from the panel. ${left.length} ${left.length>1?"retries are":"retry is"} still running in the worker; this table shows the result once it answers again.`);
+    else if(jobs.length>1) toast(`Retry finished: ${res.PASS} PASS, ${res.MISMATCH} MISMATCH, ${res.REVIEW?res.REVIEW+" for manual review, ":""}${res.failed} failed`+(res.stopped?`, ${res.stopped} stopped`:"")+(res.left?`, ${res.left} not started`:""));
   }catch(e){ toast(e.message); }
-  items.forEach(x=>delete RETRY.jobs[key(x)]); redraw(); loadDashboard();
+  finally{ // always release the rows, or Retry stays dead for them until the page is reloaded
+    items.forEach(x=>delete RETRY.jobs[key(x)]); redraw(); loadDashboard(); }
 }
 function attempts(p){
   if(!(p.history||[]).length) return "";
