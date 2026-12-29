@@ -448,7 +448,7 @@ def execute_job(job: dict, *, settings: dict = None, cap_dir: str = None,
                     # LIVE DESKTOP: log in + open the register once, build the per-PI capture plan, then
                     # capture -> cross-check -> write that PI's report, one PI fully done before the next.
                     gate.busy_with = "the ERP sign-in"           # never pause halfway through a password
-                    plan = _desktop_prepare(job, log, settings)
+                    plan = _not_passed(_desktop_prepare(job, log, settings), log)
                     gate.busy_with = ""
                     log.set_total(len(plan))
                     log.begin_pis([{"id": p["id"], "pi_number": p["pi_number"]} for p in plan])
@@ -493,6 +493,8 @@ def execute_job(job: dict, *, settings: dict = None, cap_dir: str = None,
                         if selected == "all" or c["id"] in selected:
                             seen.add(c["id"])
                             chosen.append(c)
+                    if not simulate:
+                        chosen = _not_passed(chosen, log)
                     log.set_total(len(chosen))
                     log.begin_pis([{"id": c["id"], "pi_number": c.get("pi_number") or c["id"]} for c in chosen])
                     log.info("fetch", f"{len(chosen)} PI(s) selected for processing")
@@ -564,6 +566,8 @@ def _execute_retry(job, settings, cap_dir, exec_root, cfg) -> str:
         before = {"state": log.meta.get("state"), "finished": log.meta.get("finished")}
         if before["state"] in ("running", "paused"):
             before["state"] = "stopped"
+        if not _not_passed([log.meta["pis"][index]], log):   # passed while this retry was waiting
+            return exec_id
         row = log.begin_retry(index)
         pi = row["pi_number"]
         log.info("retry", f"Retry {len(row['history'])} started: checking {pi} again from the beginning",
@@ -725,6 +729,21 @@ def _retry_target(row, settings) -> dict:
     m = re.search(r"(\d+)", (rec.id if rec else row.get("id")) or "")
     return {"id": (rec.id if rec else row.get("id")) or pi, "pi_number": pi,
             "row": int(rec.row_index or 0) if rec else 0, "label": int(m.group(1)) if m else 1}
+
+
+def _not_passed(items, log) -> list:
+    """The PIs that were not passed in the ERP yet. Whatever queued the job, and however long ago: a passed PI is
+    never opened, checked or acted on again."""
+    from . import actions
+    done, keep = actions.passed(), []
+    for it in items:
+        pi = it.get("pi_number") or ""
+        was = done.get(actions.norm(pi))
+        if was:
+            log.warning("fetch", f"{actions.already(was)}. It is not checked again", pi=pi)
+        else:
+            keep.append(it)
+    return keep
 
 
 def _chosen(pid, number, by_id, records, erp_cfg):
@@ -1018,6 +1037,8 @@ def _background_http_capture(job, log, settings, cap_dir, grid):
 
     selected = job.get("selected_pis", "all")
     chosen = [r for r in records if selected == "all" or getattr(r, "id", None) in selected]
+    left = {c["id"] for c in _not_passed([{"id": id(r), "pi_number": getattr(r, "pi_number", "")} for r in chosen], log)}
+    chosen = [r for r in chosen if id(r) in left]
 
     # Build (capture_index, report_id) pairs for the Preview fetch; the index names pi{index}_erp.pdf
     # so the pair lines up with livecheck's pairing and the attachment below.

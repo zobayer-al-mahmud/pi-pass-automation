@@ -23,10 +23,10 @@ def test_a_waiting_run_checks_the_pis_that_were_selected(bot, monkeypatch):
     _list(monkeypatch, ALSO, BAD, GOOD)                                  # imported anew: pi1 is another PI now
     bot.exec_id = worker.process_one(settings=LIVE)
     assert bot.opened == [GOOD] and [s[0] for s in bot.erp.saves] == [GOOD]
-    _list(monkeypatch, BAD, ALSO)                                        # not in the list at all: still never another one
-    worker.enqueue_job("manual", selected_pis=["pi1"], pi_numbers={"pi1": GOOD}, skip_login=True)
+    _list(monkeypatch, BAD, GOOD)                                        # not in the list at all: still never another one
+    worker.enqueue_job("manual", selected_pis=["pi1"], pi_numbers={"pi1": ALSO}, skip_login=True)
     worker.process_one(settings=LIVE)
-    assert bot.opened == [GOOD, GOOD] and len(bot.erp.saves) == 1
+    assert bot.opened == [GOOD, ALSO] and [s[0] for s in bot.erp.saves] == [GOOD, ALSO]
 
 
 def test_a_rerun_checks_the_pis_of_that_run(bot, monkeypatch):

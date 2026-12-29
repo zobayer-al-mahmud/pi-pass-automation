@@ -102,8 +102,10 @@ def _duration(a, b):
         return None
 
 
-def build(register: list, *, root: str = None, jobs_done: str = None, recent: int = 8, newest: bool = False) -> dict:
-    """``newest``: the last check of a PI counts even when it did not finish. For the ERP actions, where an
+def build(register: list, *, root: str = None, jobs_done: str = None, recent: int = 8, newest: bool = False,
+          erp: dict = None) -> dict:
+    """``erp``: actions.erp_states, what is known of each PI in the ERP. One that was passed there is not pending
+    and not checked again; its results stay. ``newest``: the last check of a PI counts even when it did not finish. For the ERP actions, where an
     older result may not be used after a later check failed."""
     root = root or execlog.EXEC_ROOT
     sim = _simulated(jobs_done or os.path.join(execlog.ROOT, "logs", "jobs", "done"))
@@ -155,13 +157,16 @@ def build(register: list, *, root: str = None, jobs_done: str = None, recent: in
         for f in ("supplier", "pi_date", "amount"):
             if r[f] in (None, "") and src.get(f) not in (None, ""):
                 r = latest[key] = {**r, f: src[f]}
+    erp = erp or {}
+    finished = {k for k, e in erp.items() if e["status"] == "PASSED"}
+    latest = {k: {**r, "erp": erp.get(k), "retryable": r["retryable"] and k not in finished} for k, r in latest.items()}
     records = sorted(latest.values(), key=lambda r: r["checked_at"] or "", reverse=True)
 
     done = [r for r in records if r["verdict"] in ("passed", "sent_back")]
     review = [r for r in records if r["verdict"] == "manual_review"]
     passed = [r for r in done if r["verdict"] == "passed"]
     sent = [r for r in done if r["verdict"] == "sent_back"]
-    decided = {k for k, r in latest.items() if r["verdict"] != "not_completed"}
+    decided = {k for k, r in latest.items() if r["verdict"] != "not_completed"} | finished
     known = {k for k, _ in CATEGORIES}
     mism = [{"key": k, "label": lab, "count": sum(1 for r in sent if k in r["mismatch_fields"])}
             for k, lab in CATEGORIES]

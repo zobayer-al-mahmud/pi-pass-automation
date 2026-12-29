@@ -121,6 +121,42 @@ def to_csv(rows) -> str:
     return buf.getvalue()
 
 
+# --- passed in the ERP: finished for good ----------------------------------------------------------
+def passed(past: list = None) -> dict:
+    """{PI number: its entry} of every PI that was passed in the ERP. Only a pass that the PI Register confirmed
+    counts, and it counts for ever: such a PI is not selected, checked or acted on again, whatever list it comes
+    back in. Its runs, reports and documents stay."""
+    out: dict = {}
+    for e in history() if past is None else past:           # newest first
+        key = norm(e.get("pi_number"))
+        if key and e.get("action") == PASS and e.get("result") == "done":
+            out.setdefault(key, e)
+    return out
+
+
+def already(entry: dict) -> str:
+    """What is said about a PI of ``passed`` wherever it is refused."""
+    try:
+        return "Already passed in the ERP on " + datetime.fromisoformat(entry["ts"]).strftime("%d %b %Y, %H:%M")
+    except (KeyError, TypeError, ValueError):
+        return "Already passed in the ERP"
+
+
+def erp_states(past: list) -> dict:
+    """{PI number: {"status", "ts", "by"}} for the lists: PASSED, or CHECK when Save was pressed last and the PI
+    Register did not confirm it. A PI that is not in it is simply waiting."""
+    out, seen = {}, set()
+    for e in past:
+        key = norm(e.get("pi_number"))
+        if e.get("action") in TASKS and key not in seen:
+            seen.add(key)
+            if e.get("result") == "unconfirmed":
+                out[key] = {"status": "CHECK", "ts": e.get("ts"), "by": e.get("by") or ""}
+    for key, e in passed(past).items():
+        out[key] = {"status": "PASSED", "ts": e.get("ts"), "by": e.get("by") or ""}
+    return out
+
+
 # --- set to Manual Review by a person --------------------------------------------------------------
 def under_review(past: list, pi_number) -> dict:
     """The entry that set this PI to Manual Review, or {}. It holds for every check of the PI, also a new one, until
@@ -136,6 +172,8 @@ def review_blocked(meta: dict, index: int, *, latest: dict, past: list) -> str:
     key = norm(p.get("pi_number"))
     if meta.get("simulate"):
         return "This run only re-checked saved files"
+    if key in (finished := passed(past or [])):
+        return already(finished[key])
     if not key or p.get("status") not in (execlog.PI_MATCHED, execlog.PI_MISMATCHED, execlog.PI_REVIEW, execlog.PI_FAILED):
         return "The check did not finish"
     if under_review(past, key):
@@ -193,9 +231,11 @@ def blocked(meta: dict, index: int, *, latest: dict = None, past: list = None, n
     p = meta["pis"][index]
     if meta.get("simulate"):
         return "This run only re-checked saved files"
+    key = norm(p.get("pi_number"))
+    if key in (finished := passed(past or [])):
+        return already(finished[key])
     if p.get("status") not in (execlog.PI_MATCHED, execlog.PI_MISMATCHED, execlog.PI_REVIEW):
         return "The check did not finish"
-    key = norm(p.get("pi_number"))
     if not key or sum(norm(q.get("pi_number")) == key for q in meta["pis"]) > 1:
         return "This PI number is in the run more than once"
     mark = under_review(past, key)
@@ -448,6 +488,7 @@ def plan(exec_id: str, *, cap_dir: str, root: str = None, active_jobs=(), meta: 
     root = root or execlog.EXEC_ROOT
     meta = meta or execlog.read_meta(exec_id, root)
     latest, past = _latest(root), history(active_jobs) if past is None else past
+    states = erp_states(past)
     out = []
     for i, p in enumerate(meta["pis"]):
         text, why = fix(p, cap_dir)
@@ -456,6 +497,7 @@ def plan(exec_id: str, *, cap_dir: str, root: str = None, active_jobs=(), meta: 
                     "retry": last.get("result") in RETRY and not blocked(meta, i, latest=latest, past=past, again=True),
                     "by_hand": not blocked(meta, i, latest=latest, past=past),
                     "can_review": not review_blocked(meta, i, latest=latest, past=past),
+                    "erp": states.get(norm(p.get("pi_number"))),
                     "review": {k: v for k, v in under_review(past, p.get("pi_number")).items() if k in ("by", "remark", "ts")},
                     "fix": text, "no_fix": why,
                     **settle(p, decide(meta, i, latest=latest, past=past), cap_dir)})

@@ -68,7 +68,7 @@
   .tbl-wrap { max-height:52vh; overflow:auto; border:1px solid var(--border); border-radius:10px; }
   .tbl-wrap table { font-size:12.5px; } .tbl-wrap th { position:sticky; top:0; background:var(--panel); cursor:pointer; user-select:none; }
   .tbl-wrap th:hover { color:var(--text); }
-  tr.sel { background:rgba(59,130,246,.12); }
+  tr.sel { background:rgba(59,130,246,.12); } tr.pidone td { opacity:.75; } tr.pidone input { cursor:not-allowed; }
   .pager { display:flex; gap:8px; align-items:center; margin-top:10px; font-size:12px; color:var(--muted); flex-wrap:wrap; }
   .pill { padding:2px 9px; border-radius:999px; font-size:11px; font-weight:700; }
   .st-pending{ background:var(--off-bg); color:var(--off); } .st-processing{ background:var(--on-bg); color:var(--on); animation:pulse 1s infinite; }
@@ -309,7 +309,7 @@
 
   <!-- PI REGISTER + LIVE DASHBOARD (unified) -->
   <section class="section" id="pis">
-    <h2>PI Register &amp; Live Dashboard</h2><div class="lead">Import a PI Register Excel export (or fetch live from the ERP), pick the ones to verify, and process just those — the selection table stays visible while live stats stream below. Both login modes feed the same engine. Checking never changes anything in the ERP; PIs are passed or sent back right after their check while Automatic Pass / Send Back is ON; while it is OFF, only when you confirm the list.</div>
+    <h2>PI Register &amp; Live Dashboard</h2><div class="lead">Import a PI Register Excel export (or fetch live from the ERP), pick the ones to verify, and process just those — the selection table stays visible while live stats stream below. Both login modes feed the same engine. A PI that was passed in the ERP leaves this list and is not processed again. Checking never changes anything in the ERP; PIs are passed or sent back right after their check while Automatic Pass / Send Back is ON; while it is OFF, only when you confirm the list.</div>
     <div class="panel">
       <div class="toolbar">
         <button onclick="document.getElementById('piFile').click()">⇪ Import Excel</button>
@@ -339,7 +339,7 @@
           <th style="width:28px"><input type="checkbox" id="piAll" onclick="selectAllPis(this.checked)"></th>
           <th data-c="pi_number">PI Number</th><th data-c="pi_date">Date</th>
           <th data-c="supplier">Supplier</th><th data-c="amount">Amount</th>
-          <th data-c="submitted_by">Submitted By</th><th data-c="doc_available">Document</th>
+          <th data-c="submitted_by">Submitted By</th><th data-c="doc_available">Document</th><th>ERP status</th>
         </tr></thead><tbody id="piRows"></tbody></table>
       </div>
       <div class="pager" id="piPager"></div>
@@ -562,6 +562,11 @@ const money=v=> (v||0).toLocaleString(undefined,{minimumFractionDigits:2,maximum
 let DASH=null, REC={filter:"all"};
 const VERDICT={passed:["✓","Passed"],sent_back:["!","Sent back"],manual_review:["?","Manual review"],not_completed:["✕","Not completed"]};
 const vtag=v=>`<span class="tag ${v}">${(VERDICT[v]||["",v]).join(" ")}</span>`;
+// What is known of a PI in the ERP: PASSED (finished, never selected or checked again), Save not confirmed, or nothing yet.
+const isPassed=r=>!!(r&&r.erp&&r.erp.status==="PASSED");
+const erpTag=(r,none="")=>isPassed(r)?`<span class="tag passed" title="Passed in the ERP ${escAttr(when(r.erp.ts))}${r.erp.by?" by "+escAttr(r.erp.by):""}">✓ PASSED</span>`
+  :r&&r.erp&&r.erp.status==="CHECK"?`<span class="tag failed" title="Save was pressed ${escAttr(when(r.erp.ts))}, but the PI Register did not confirm it">✕ Check in ERP</span>`:none;
+const erpNote=r=>isPassed(r)?` <span class="tag passed" title="${escAttr(when(r.erp.ts))}${r.erp.by?" by "+escAttr(r.erp.by):""}">PASSED in ERP</span>`:"";
 const when=t=>{ const d=new Date(t); return isNaN(d)?"":d.toLocaleString(undefined,{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}); };
 const dur=s=>{ if(s==null) return ""; if(s<60) return (s<10&&s%1?s.toFixed(1):Math.round(s))+"s"; s=Math.round(s);
   const h=Math.floor(s/3600), m=Math.floor(s%3600/60); return h?`${h}h ${m}m`:`${m}m ${s%60}s`; };
@@ -584,7 +589,7 @@ function renderDashboard(){
     kpi("PI value checked",usd(s.value),"ERP amounts","showRecords('checked')")+
     kpi("Pending PIs",s.pending,s.register?`Of ${s.register} in the PI Register`:"PI Register is empty","showPending()","b");
   $("#ovRecent").innerHTML=d.recent.length?`<table><thead><tr><th>PI Number</th><th>Supplier</th><th>PI date</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead><tbody>`+
-    d.recent.map(r=>`<tr><td class="mono">${esc(r.pi_number)}</td><td>${esc(r.supplier)}</td><td style="white-space:nowrap">${esc(r.pi_date)}</td><td class="num">${usd(r.amount)}</td><td>${vtag(r.verdict)}</td><td class="num">${reportLink(r)}</td></tr>`).join("")+"</tbody></table>"
+    d.recent.map(r=>`<tr><td class="mono">${esc(r.pi_number)}</td><td>${esc(r.supplier)}</td><td style="white-space:nowrap">${esc(r.pi_date)}</td><td class="num">${usd(r.amount)}</td><td>${vtag(r.verdict)}${erpNote(r)}</td><td class="num">${reportLink(r)}</td></tr>`).join("")+"</tbody></table>"
     :emptyBox("No PIs validated yet","Select PIs in PI Register &amp; Live to run the first validation.");
   const max=Math.max(1,...d.mismatches.map(m=>m.count));
   $("#ovMisNote").textContent=s.sent_back?`PIs affected, of ${s.sent_back} sent back`:"";
@@ -610,12 +615,12 @@ function renderRecords(){
   $("#recChips").innerHTML=REC_FILTERS.map(([k,l])=>`<button class="ghost" aria-pressed="${REC.filter===k}" onclick="REC.filter='${k}';renderRecords()">${l} ${all.filter(r=>recMatch(r,k)).length}</button>`).join("");
   const rows=all.filter(r=>recMatch(r,REC.filter)&&(!q||(r.pi_number+" "+r.supplier).toLowerCase().includes(q)));
   const name=k=>(DASH.mismatches.find(m=>m.key===k)||{}).label||({discount_charge:"Discount / charge",additional_charges:"Charges add up",currency:"Currency",uom:"UOM",hs_code:"HS code",attachment:"Attachment missing or unreadable"}[k]||k);
-  $("#recRows").innerHTML=rows.map(r=>`<tr><td>${selBox("rec",r.retryable,r.exec_id,r.index,r.pi_number)}</td><td class="mono">${esc(r.pi_number)}</td><td>${esc(r.supplier)}</td><td style="white-space:nowrap">${esc(r.pi_date)}</td><td class="num">${usd(r.amount)}</td><td>${vtag(r.verdict)}</td>
+  $("#recRows").innerHTML=rows.map(r=>`<tr><td>${selBox("rec",r.retryable,r.exec_id,r.index,r.pi_number)}</td><td class="mono">${esc(r.pi_number)}</td><td>${esc(r.supplier)}</td><td style="white-space:nowrap">${esc(r.pi_date)}</td><td class="num">${usd(r.amount)}</td><td>${vtag(r.verdict)}${erpNote(r)}</td>
     <td class="mini">${esc(["not_completed","manual_review"].includes(r.verdict)?r.remark:r.verdict==="passed"?"":r.mismatch_fields.map(name).join(", "))}</td><td class="mini" style="white-space:nowrap">${when(r.checked_at)}</td><td class="num" style="white-space:nowrap">${r.retryable||RETRY.jobs[rkey(r.exec_id,r.index)]?retryBtn(r.exec_id,r.index,r.pi_number)+" ":""}${docLinks(r,r.exec_id,r.index,r.check).replace(/^ · /,"")}${r.documents?" · ":""}${reportLink(r)}</td></tr>`).join("")
     ||`<tr><td colspan="9">${emptyBox("No PI records here",q?"Nothing matches this search.":"Results appear after a validation run.")}</td></tr>`;
   syncSel("rec");
 }
-function showPending(){ PIS.only=new Set((DASH&&DASH.pending_ids)||[]); PIS.page=1; $("#piSearch").value=""; gotoSection("pis"); window.scrollTo(0,0); }
+function showPending(){ PIS.only=new Set((DASH&&DASH.pending_ids)||[]); PIS.showPassed=false; PIS.page=1; $("#piSearch").value=""; gotoSection("pis"); window.scrollTo(0,0); }
 function clearPending(){ PIS.only=null; PIS.page=1; renderPis(); }
 setInterval(()=>{ if(!document.hidden && $("#dashboard").classList.contains("active")) loadDashboard(); }, 5000);
 
@@ -812,11 +817,19 @@ async function changePw(){
 }
 
 // ================= PI Register (bulk selection) =================
-let PIS={records:[],only:null,selected:new Set(),page:1,pageSize:25,sort:{c:null,dir:1}};
+let PIS={records:[],only:null,showPassed:false,selected:new Set(),page:1,pageSize:25,sort:{c:null,dir:1}};
 async function loadPis(){
-  if(PIS.records.length){ renderPis(); return; }
+  if(PIS.records.length){ renderPis(); syncPassed(); return; }
   try{ const r=await api("/api/pis/list"); if(r.records&&r.records.length){ PIS.records=r.records; } }catch(e){}
   renderPis();
+}
+// PIs that were passed since the list was loaded, also by somebody else: they leave the list and the selection.
+async function syncPassed(){
+  if(!PIS.records.length) return; let d; try{ d=await api("/api/pis/list"); }catch(e){ return; }
+  const now=new Map(((d||{}).records||[]).map(r=>[r.pi_number,r.erp])); let changed=false;
+  for(const r of PIS.records) if(now.has(r.pi_number)&&JSON.stringify(r.erp||null)!==JSON.stringify(now.get(r.pi_number)||null)){
+    r.erp=now.get(r.pi_number); changed=true; if(isPassed(r)) PIS.selected.delete(r.id); }
+  if(changed) renderPis();
 }
 async function importExcel(input){
   const file=input.files&&input.files[0]; input.value="";   // allow re-importing the same file
@@ -827,7 +840,7 @@ async function importExcel(input){
     const res=await fetch("/api/pis/import",{method:"POST",body:fd});
     const r=await res.json();
     if(!res.ok) throw new Error(r.error||("HTTP "+res.status));
-    PIS.records=r.records||[]; PIS.selected=new Set(); PIS.page=1;
+    PIS.records=r.records||[]; PIS.selected=new Set(); PIS.page=1; PIS.showPassed=false;
     $("#piMsg").textContent="Imported "+r.count+" PI(s) from "+file.name+".";
     renderPis(); toast("Imported "+r.count+" PI(s)");
   }catch(e){ $("#piMsg").textContent="Import error: "+e.message; toast(e.message); }
@@ -836,14 +849,15 @@ async function fetchPis(){
   $("#piMsg").textContent="Fetching from ERP…";
   try{
     const r=await api("/api/pis/fetch","POST",{});
-    PIS.records=r.records||[]; PIS.selected=new Set(); PIS.page=1;
+    PIS.records=r.records||[]; PIS.selected=new Set(); PIS.page=1; PIS.showPassed=false;
     $("#piMsg").textContent=`Fetched ${r.count} PI(s) via ${r.strategy}.`;
     renderPis(); toast("PI list updated from ERP");
   }catch(e){ $("#piMsg").textContent="Error: "+e.message; }
 }
 function piFiltered(){
   const q=($("#piSearch").value||"").toLowerCase();
-  let rows=PIS.records.filter(r=>!PIS.only||PIS.only.has(r.id)).filter(r=>!q||[r.pi_number,r.supplier,r.submitted_by].some(v=>(""+(v||"")).toLowerCase().includes(q)));
+  // passed PIs are out of the list; "Show" or a search finds them, without a tick box
+  let rows=PIS.records.filter(r=>PIS.showPassed?isPassed(r):q||!isPassed(r)).filter(r=>PIS.showPassed||!PIS.only||PIS.only.has(r.id)).filter(r=>!q||[r.pi_number,r.supplier,r.submitted_by].some(v=>(""+(v||"")).toLowerCase().includes(q)));
   if(PIS.sort.c){ const c=PIS.sort.c,d=PIS.sort.dir;
     rows=rows.slice().sort((a,b)=>{ let x=a[c],y=b[c];
       if(c==="amount"){x=+x||0;y=+y||0;} else {x=(""+(x||"")).toLowerCase();y=(""+(y||"")).toLowerCase();}
@@ -855,26 +869,29 @@ function renderPis(){
   if(PIS.page>pages) PIS.page=pages;
   const start=(PIS.page-1)*ps, page=rows.slice(start,start+ps);
   let h="";
-  for(const r of page){ const sel=PIS.selected.has(r.id);
-    h+=`<tr class="${sel?'sel':''}"><td><input type="checkbox" ${sel?'checked':''} onclick="togglePi('${r.id}',this.checked)"></td>`+
+  for(const r of page){ const done=isPassed(r), sel=!done&&PIS.selected.has(r.id);
+    h+=`<tr class="${sel?'sel':done?'pidone':''}"><td><input type="checkbox" ${sel?'checked':''} ${done?`disabled title="Passed in the ERP: it cannot be selected again"`:''} aria-label="Select ${escAttr(r.pi_number||r.id)}" onclick="togglePi('${r.id}',this.checked)"></td>`+
        `<td class="mono">${esc(r.pi_number||r.id)}</td><td>${esc(r.pi_date||'')}</td>`+
        `<td>${esc(r.supplier||'')}</td><td>${r.amount!=null?('$'+money(r.amount)):''}</td>`+
        `<td>${esc(r.submitted_by||'')}</td>`+
-       `<td>${r.doc_available?'<span class="pill st-matched">Yes</span>':'<span class="pill st-failed">Missing</span>'}</td></tr>`;
+       `<td>${r.doc_available?'<span class="pill st-matched">Yes</span>':'<span class="pill st-failed">Missing</span>'}</td><td>${erpTag(r,'<span class="tag waiting">Pending</span>')}</td></tr>`;
   }
-  $("#piRows").innerHTML=h||`<tr><td colspan="7" class="mini" style="padding:16px">No PIs yet — “Import Excel” or “Fetch PIs from ERP”.</td></tr>`;
+  const passed=PIS.records.filter(isPassed).length;
+  $("#piRows").innerHTML=h||`<tr><td colspan="8" class="mini" style="padding:16px">${!PIS.records.length?"No PIs yet — “Import Excel” or “Fetch PIs from ERP”.":passed===PIS.records.length?"Every PI of this list was passed in the ERP. Nothing is left to process.":"No PI matches."}</td></tr>`;
   $("#piCounts").innerHTML=`<b>${PIS.selected.size}</b> selected · ${n} shown · ${PIS.records.length} total`;
-  $("#piOnly").innerHTML=PIS.only?` · Showing pending PIs only. <button class="link" onclick="clearPending()">Show all</button>`:"";
+  $("#piOnly").innerHTML=PIS.showPassed?` · Showing the PIs that were passed in the ERP. They cannot be selected. <button class="link" onclick="showPassed(false)">Back to the list</button>`
+    :(passed?` · ${passed} passed in the ERP <button class="link" onclick="showPassed(true)">Show</button>`:"")+(PIS.only?` · Showing pending PIs only. <button class="link" onclick="clearPending()">Show all</button>`:"");
   $("#piPager").innerHTML=`<button class="ghost" onclick="piPage(-1)">‹ Prev</button> <span>page ${PIS.page} / ${pages}</span> <button class="ghost" onclick="piPage(1)">Next ›</button>`;
-  const allsel=page.length && page.every(r=>PIS.selected.has(r.id)); $("#piAll").checked=!!allsel;
+  const free=page.filter(r=>!isPassed(r)); $("#piAll").disabled=!free.length; $("#piAll").checked=free.length>0&&free.every(r=>PIS.selected.has(r.id));
 }
 function piPage(d){ PIS.page+=d; if(PIS.page<1)PIS.page=1; renderPis(); }
-function togglePi(id,on){ on?PIS.selected.add(id):PIS.selected.delete(id); renderPis(); }
-function selectAllPis(on){ const rows=piFiltered(); rows.forEach(r=>on?PIS.selected.add(r.id):PIS.selected.delete(r.id)); renderPis(); }
+function showPassed(on){ PIS.showPassed=on; PIS.page=1; renderPis(); }
+function togglePi(id,on){ on&&!isPassed(PIS.records.find(r=>r.id===id))?PIS.selected.add(id):PIS.selected.delete(id); renderPis(); }
+function selectAllPis(on){ const rows=piFiltered(); rows.forEach(r=>on&&!isPassed(r)?PIS.selected.add(r.id):PIS.selected.delete(r.id)); renderPis(); }
 document.querySelectorAll('#piTable th[data-c]').forEach(th=>th.onclick=()=>{
   const c=th.dataset.c; PIS.sort.dir=(PIS.sort.c===c)?-PIS.sort.dir:1; PIS.sort.c=c; renderPis(); });
 async function processSelected(){
-  const ids=[...PIS.selected]; if(!ids.length) return toast("Select at least one PI");
+  await syncPassed(); const ids=[...PIS.selected]; if(!ids.length) return toast("Select at least one PI");
   const mode=($("#loginMode")&&$("#loginMode").value)||"manual";
   let before=""; try{ const h=await api("/api/executions?limit=1"); before=(h[0]||{}).exec_id||""; }catch(e){}
   seedLive(ids.length);                       // show Total Selected + Remaining immediately
@@ -882,7 +899,7 @@ async function processSelected(){
   try{ const r=await api("/api/jobs","POST",{selected_pis:ids, pi_numbers:Object.fromEntries(PIS.records.filter(r=>PIS.selected.has(r.id)).map(r=>[r.id,r.pi_number])), login_mode:mode});
     $("#piMsg").textContent="Processing started ("+r.detail+").";
     toast("Processing "+ids.length+" PI(s) — "+mode+" login"); openActiveWhenReady(before);
-  }catch(e){ $("#piMsg").textContent="Error: "+e.message; }
+  }catch(e){ $("#piMsg").textContent="Error: "+e.message; $("#liveHead").textContent="Not started: "+e.message; updateLoader(null,"done",null,[]); syncPassed(); }
 }
 // Immediately paint the stat tiles from the client-side selection, before the first SSE event.
 function seedLive(n){
@@ -1017,7 +1034,7 @@ async function retryPi(exec,i,btn){ if(btn) btn.disabled=true; await retryMany([
 RETRY.sel={live:new Set(),rec:new Set()};
 const selBox=(t,ok,e,i,pi)=>ok&&!RETRY.jobs[rkey(e,i)]?`<input type="checkbox" class="rsel" data-t="${t}" data-k="${escAttr(rkey(e,i))}" aria-label="Select ${escAttr(pi)} for retry" ${RETRY.sel[t].has(rkey(e,i))?"checked":""} onclick="event.stopPropagation();RETRY.sel['${t}'][this.checked?'add':'delete'](this.dataset.k);syncSel('${t}')">`:"";
 function selAllRetry(t,on){ document.querySelectorAll(`.rsel[data-t="${t}"]`).forEach(x=>{ x.checked=on; RETRY.sel[t][on?"add":"delete"](x.dataset.k); }); syncSel(t); }
-const failedKeys=()=>((STREAM.meta||{}).pis||[]).flatMap((p,i)=>["failed","stopped"].includes(p.status)&&!RETRY.jobs[rkey(STREAM.meta.exec_id,i)]?[rkey(STREAM.meta.exec_id,i)]:[]);
+const failedKeys=()=>((STREAM.meta||{}).pis||[]).flatMap((p,i)=>["failed","stopped"].includes(p.status)&&!isPassed(erpOf(i))&&!RETRY.jobs[rkey(STREAM.meta.exec_id,i)]?[rkey(STREAM.meta.exec_id,i)]:[]);
 function selFailedOnly(){ RETRY.sel.live=new Set(failedKeys()); document.querySelectorAll('.rsel[data-t="live"]').forEach(x=>x.checked=RETRY.sel.live.has(x.dataset.k)); syncSel("live"); }
 function syncSel(t){                                    // only PIs that are shown and can still be retried stay ticked
   const shown=[...document.querySelectorAll(`.rsel[data-t="${t}"]`)].map(x=>x.dataset.k), n=(RETRY.sel[t]=new Set(shown.filter(k=>RETRY.sel[t].has(k)))).size;
@@ -1074,10 +1091,10 @@ function renderLive(){
     const copy=sr&&p.status==="mismatched"?`<button class="ghost" style="padding:5px 10px;font-size:12px" title="${escAttr(sr)}" data-remark="${escAttr(sr)}" onclick="event.stopPropagation();copyRemark(this)">Copy remark</button>${p.scan?`<div class="mini" style="white-space:normal;max-width:190px;margin-top:4px">${p.scan_proven?"Scanned PI: difference confirmed in several readings":"Scanned PI: check the document before sending back"}</div>`:""}`
       :p.status==="mismatched"&&srNo?`<div class="mini actwhy" title="${escAttr(srNo)}">${ACT.data&&(ACT.data.plan||[]).some(x=>x.index===i&&x.reason===srNo)?"No remark":"No remark: "+esc(srNo)}</div>`
       :"", proof=p.evidence_dir&&["mismatched","review"].includes(p.status)?`<div style="margin-top:4px"><a class="link" target="_blank" onclick="event.stopPropagation()" href="/api/executions/${encodeURIComponent(m.exec_id)}/pi/${i}/evidence">Source evidence</a>${p.scan_dir?` · <a class="link" target="_blank" onclick="event.stopPropagation()" href="/api/executions/${encodeURIComponent(m.exec_id)}/pi/${i}/scan">Scan</a>`:""}</div>`:"";
-    return `<tr class="pirow ${p.status==="processing"?"cur":""}" data-i="${i}" onclick="togglePiRow(${i})"><td onclick="event.stopPropagation()">${selBox("live",canRetry(p),m.exec_id,i,p.pi_number)}</td><td><button class="caret" aria-expanded="${open}" onclick="event.stopPropagation();togglePiRow(${i})">${open?"▾":"▸"} ${esc(p.pi_number)}</button>
+    return `<tr class="pirow ${p.status==="processing"?"cur":""}" data-i="${i}" onclick="togglePiRow(${i})"><td onclick="event.stopPropagation()">${selBox("live",canRetry(p)&&!isPassed(erpOf(i)),m.exec_id,i,p.pi_number)}</td><td><button class="caret" aria-expanded="${open}" onclick="event.stopPropagation();togglePiRow(${i})">${open?"▾":"▸"} ${esc(p.pi_number)}</button>
       <div class="mbar" role="progressbar" aria-label="Progress of ${escAttr(p.pi_number)}" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div></td>`+
       (p.stages?`<td>${docTag(p,"preview")}</td><td>${docTag(p,"attachment")}</td><td>${readTag(p)}</td><td>${crossTag(p)}</td>`:`<td>${none}</td><td>${none}</td><td>${none}</td><td>${none}</td>`)+
-      `<td>${tag(...f)}${(p.history||[]).length?` <span class="mini">after ${p.history.length} retr${p.history.length>1?"ies":"y"}</span>`:""}</td><td onclick="event.stopPropagation()">${actionCell(p,i)}</td><td style="white-space:nowrap">${canRetry(p)||RETRY.jobs[rkey(m.exec_id,i)]?retryBtn(m.exec_id,i,p.pi_number)+" ":""}${copy}${proof}</td></tr>`+(open?`<tr><td colspan="9"><div class="xbox">${timeline(p)}</div></td></tr>`:""); }).join("")
+      `<td>${tag(...f)}${(p.history||[]).length?` <span class="mini">after ${p.history.length} retr${p.history.length>1?"ies":"y"}</span>`:""}</td><td onclick="event.stopPropagation()">${actionCell(p,i)}</td><td style="white-space:nowrap">${canRetry(p)&&!isPassed(erpOf(i))||RETRY.jobs[rkey(m.exec_id,i)]?retryBtn(m.exec_id,i,p.pi_number)+" ":""}${copy}${proof}</td></tr>`+(open?`<tr><td colspan="9"><div class="xbox">${timeline(p)}</div></td></tr>`:""); }).join("")
     ||`<tr><td colspan="9" class="mini" style="padding:12px">No PIs yet.</td></tr>`;
   syncSel("live");
   tickSince(); if(!ACT.data||ACT.data.exec_id!==m.exec_id){ if(ACT.want!==m.exec_id){ ACT.want=m.exec_id; loadActions(); } }
@@ -1105,6 +1122,8 @@ function fixOf(p,i){
 const ACT={data:null,exec:"",sel:new Set(),sum:null,why:{},on:new Set(),task:new Map(),text:new Map()};
 const ACT_RES={confirmed:["waiting","Waiting"],saving:["active","Saving"],done:["done","Done"],refused:["mismatch","Not done"],failed:["failed","Failed"],unconfirmed:["failed","Check in ERP"],stopped:["skipped","Not done"],lifted:["skipped","Lifted"]};
 const CHECKED={matched:["done","PASS"],mismatched:["mismatch","MISMATCH"],review:["review","MANUAL REVIEW"],failed:["failed","Not completed"]};
+const erpOf=i=>STREAM.meta&&(ACT.data||{}).exec_id===STREAM.meta.exec_id?(ACT.data.plan||[]).find(x=>x.index===i):null;
+const resTag=e=>e.action==="pass"&&e.result==="done"?tag("done","PASSED"):tag(...(ACT_RES[e.result]||["waiting",esc(e.result)]));
 const reviewable=()=>((ACT.data||{}).plan||[]).filter(r=>r.can_review);
 const eligible=()=>((ACT.data||{}).plan||[]).filter(r=>r.action&&!ACT.why[r.index]);     // why: left out by the second look
 const nAct=(rows,a)=>rows.filter(r=>r.action===a).length;
@@ -1118,9 +1137,9 @@ async function loadActions(){
   $("#actNote").textContent=d.enabled?"Right after each check, PASS becomes PI Verified By Team ERP without remarks and MISMATCH becomes PI Send Back To Merchant with its own remark. Uncertain PIs are left to you. An action that fails is tried once more at the end. PIs checked while this was OFF are only acted on when you confirm them here."
     :"While OFF, the bot never passes or sends back a PI by itself. PIs are checked as usual and the recommended action is shown at each PI. To carry it out, tick the PIs and press Execute PI Actions; you confirm the list first.";
   $("#procNote").textContent=d.enabled?"Automatic Pass / Send Back is ON: each PI is passed or sent back right after its check.":"";
-  drawBatch(); drawSelection(); if(STREAM.meta&&STREAM.meta.exec_id===d.exec_id) renderLive();
+  drawBatch(); drawSelection(); if(STREAM.meta&&STREAM.meta.exec_id===d.exec_id) renderLive(); syncPassed();
   $("#actLog").innerHTML=d.log.map(e=>e.action==="switch"?`<tr><td class="mini" style="white-space:nowrap">${when(e.ts)}</td><td colspan="5" class="mini">${esc(e.message)}${e.by?" by "+esc(e.by):""}</td></tr>`
-    :`<tr><td class="mini" style="white-space:nowrap" title="${escAttr(e.ts)}">${when(e.ts)}</td><td class="mono">${esc(e.pi_number)}</td><td>${tag(...(CHECKED[e.status]||["waiting",esc(e.status)]))}</td><td>${esc(e.task)}${e.by_hand||e.auto||e.retry||e.again||e.manual?`<div class="mini" style="margin-top:3px">${[e.by_hand?"Chosen by "+esc(e.by||"the user"):e.auto?"Automatic":e.manual&&!e.again?"Confirmed by "+esc(e.by||"the user"):"",e.retry?"second try":e.again?"retried by "+esc(e.by||"the user"):""].filter(Boolean).join(", ")}</div>`:""}</td><td class="act-remark">${esc(e.remark||"None")}</td><td>${tag(...(ACT_RES[e.result]||["waiting",esc(e.result)]))}<div class="mini" style="margin-top:3px">${esc(e.message||"")}</div></td></tr>`).join("")
+    :`<tr><td class="mini" style="white-space:nowrap" title="${escAttr(e.ts)}">${when(e.ts)}</td><td class="mono">${esc(e.pi_number)}</td><td>${tag(...(CHECKED[e.status]||["waiting",esc(e.status)]))}</td><td>${esc(e.task)}${e.by_hand||e.auto||e.retry||e.again||e.manual?`<div class="mini" style="margin-top:3px">${[e.by_hand?"Chosen by "+esc(e.by||"the user"):e.auto?"Automatic":e.manual&&!e.again?"Confirmed by "+esc(e.by||"the user"):"",e.retry?"second try":e.again?"retried by "+esc(e.by||"the user"):""].filter(Boolean).join(", ")}</div>`:""}</td><td class="act-remark">${esc(e.remark||"None")}</td><td>${resTag(e)}<div class="mini" style="margin-top:3px">${esc(e.message||"")}</div></td></tr>`).join("")
     ||`<tr><td colspan="6">${emptyBox("No ERP actions yet","PIs you pass or send back from this panel are listed here.")}</td></tr>`;
 }
 function drawSelection(){
@@ -1139,8 +1158,9 @@ function actionCell(p,i){
   const d=ACT.data; if(!d||d.exec_id!==STREAM.meta.exec_id) return ""; const r=(d.plan||[]).find(x=>x.index===i), last=p.erp_action, now=STREAM.meta.acting;
   if(now&&now.pi_number===p.pi_number) return tag("active","Working");
   if(d.batch&&d.batch.waiting){ const w=d.batch.items.find(x=>x.index===i); if(w&&w.result==="confirmed") return tag("waiting","Waiting"); }
-  const done=last?`${tag(...(ACT_RES[last.result]||["waiting",esc(last.result)]))}<div class="mini actwhy" style="margin-top:3px">${last.action==="pass"?"Pass":"Send back"}: ${esc(last.message||"")}</div>`:"";
+  const done=last?`${resTag(last)}<div class="mini actwhy" style="margin-top:3px">${last.action==="pass"?"Pass":"Send back"}: ${esc(last.message||"")}</div>`:"";
   const again=r&&r.retry&&!d.running?`<button class="ghost" style="padding:4px 10px;font-size:12px;margin-top:4px" title="${last&&last.result==="unconfirmed"?"First asks the PI Register whether the PI is still waiting":"Try the same action once more"}" onclick="retryAction(${i},this)">↻ Retry action</button>`:"";
+  if(isPassed(r)&&!(last&&last.action==="pass"&&last.result==="done")) return `${tag("done","PASSED")}<div class="mini actwhy" style="margin-top:3px">${esc(r.reason||"Passed in the ERP")}</div>`;
   if(!r||last&&["done","unconfirmed"].includes(last.result)) return done+again;
   if(again) return done+again+(r.by_hand&&r.action!=="send_back"?`<div><button class="link" style="margin-top:3px" onclick="openActions(${i})">Send back…</button></div>`:"");
   if(r.review&&r.review.by!==undefined) return `${tag("review","Manual Review")}<div class="mini actwhy" style="margin-top:3px">Set by ${esc(r.review.by||"a user")}, ${when(r.review.ts)}: ${esc(r.review.remark)}</div>${d.running?"":`<button class="link" style="margin-top:3px" onclick="liftReview(${i},this)">Lift</button>`}`;
@@ -1272,7 +1292,7 @@ updateLoginHint();
 
 // init
 loadStatus(); loadDashboard(); loadChecklist(); loadSuppliers(); {% if not production %}loadRegister(); {% endif %}loadSettings();
-setInterval(()=>loadStatus().catch(()=>{}),20000);   // the switch may have been changed by somebody else
+setInterval(()=>{ loadStatus().catch(()=>{}); if(!document.hidden&&$("#pis").classList.contains("active")) syncPassed(); },20000);   // the switch may have been changed by somebody else
 openActiveWhenReady();  // pick up a run in progress after a reload
 </script>
 </body></html>

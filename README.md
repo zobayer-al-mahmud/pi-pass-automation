@@ -212,6 +212,11 @@ an older PI, check it again; that downloads its documents anew. The stored docum
 - **Manual Review** is the third choice beside Pass and Send Back in *Execute PI Actions*, for one PI or several, with a reason.
   It is recorded in the ERP action log (who, when, why) and changes nothing in the ERP. From then on the PI is neither passed nor
   sent back, by the bot or by hand and also after a new check, until somebody presses *Lift*.
+- **A PI that was passed is finished.** Once the PI Register has confirmed the pass, the PI is `PASSED`: it leaves the selection list
+  (*Show*, or a search, still finds it, without a tick box) and is not checked, passed, sent back or set to Manual Review again, also
+  after a refresh, a new fetch or an import. The panel refuses it and the worker leaves it out of every job. The record is the ERP
+  action log, `logs/actions.jsonl`: keep it. Its results, reports and stored documents stay. A pass that was not confirmed does not
+  count: the PI shows *Check in ERP* and *Retry action* asks the register.
 - **An action counts as done only when the PI Register says so.** When Save was pressed but not confirmed, a retry
   first asks the register whether the PI is still waiting there.
 - **Lost ERP session** (Log On screen, session or network error, closed window): the whole run pauses; finished results

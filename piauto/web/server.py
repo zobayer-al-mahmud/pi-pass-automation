@@ -326,7 +326,7 @@ def api_stats():
 @login_required
 def api_dashboard():
     """Overview figures, recomputed from the stored validation runs on every request."""
-    return jsonify(dashboard.build(grid.read_cached()))
+    return jsonify(dashboard.build(grid.read_cached(), erp=actions.erp_states(actions.history(wk.active_job_ids()))))
 
 
 @app.route("/api/executions/<exec_id>/pi/<int:index>/report")
@@ -667,8 +667,16 @@ def api_pis_fetch():
         return jsonify({"error": f"Could not read the PI Register ({type(e).__name__}: {e}). "
                         "On the ERP host, open the register + apply the Submitted-By filter, then "
                         "calibrate grid extraction (python -m piauto.erp.grid --probe)."}), 400
-    return jsonify({"records": [r.to_dict() for r in records], "count": len(records),
+    return jsonify({"records": _with_erp_state(records), "count": len(records),
                     "strategy": strategy, "submitted_by": submitted_by})
+
+
+def _with_erp_state(records) -> list:
+    """The rows of the PI Register list with what is known of each PI in the ERP. A PI that was passed stays
+    PASSED, however often the list is fetched or imported again."""
+    states = actions.erp_states(actions.history(wk.active_job_ids()))
+    rows = [r if isinstance(r, dict) else r.to_dict() for r in records]
+    return [{**r, "erp": states.get(actions.norm(r.get("pi_number")))} for r in rows]
 
 
 @app.route("/api/pis/import", methods=["POST"])
@@ -695,7 +703,7 @@ def api_pis_import():
     if not records:
         return jsonify({"error": "No PI rows found in the Excel (no PI_ID values)."}), 400
     grid.write_cache(records)
-    return jsonify({"records": [r.to_dict() for r in records], "count": len(records),
+    return jsonify({"records": _with_erp_state(records), "count": len(records),
                     "source": "excel-import", "filename": f.filename})
 
 
@@ -703,7 +711,7 @@ def api_pis_import():
 @login_required
 def api_pis_list():
     """The last fetched snapshot (display only; a fresh fetch always re-pulls and overwrites it)."""
-    return jsonify({"records": grid.read_cached()})
+    return jsonify({"records": _with_erp_state(grid.read_cached())})
 
 
 @app.route("/api/jobs", methods=["GET", "POST"])
@@ -715,6 +723,13 @@ def api_jobs():
         selected = body.get("selected_pis", "all")
         if isinstance(selected, list) and not selected:
             return jsonify({"error": "No PIs selected."}), 400
+        numbers, done = _meant(selected, body.get("pi_numbers")), actions.passed()
+        finished = {i: done[actions.norm(n)] for i, n in numbers.items() if actions.norm(n) in done}
+        if finished and (len(finished) == len(numbers) if selected == "all" else set(finished) >= set(selected)):
+            return jsonify({"error": _all_passed(finished.values())}), 409
+        numbers = {i: n for i, n in numbers.items() if i not in finished}
+        if isinstance(selected, list):
+            selected = [i for i in selected if i not in finished]
         busy = wk.active_ids()
         skipped = 0
         if isinstance(selected, list):
@@ -742,14 +757,24 @@ def api_jobs():
         job = wk.enqueue_job("manual", submitted_by=body.get("submitted_by", ""),
                              selected_pis=selected, selected_rows=body.get("selected_rows"), simulate=simulate,
                              skip_login=skip_login, by=session.get("user") or "",
-                             pi_numbers=_meant(selected, body.get("pi_numbers")),
+                             pi_numbers=numbers,
                              title=body.get("title", "Manual run (%s login)" % login_mode))
         detail = _kick_worker(simulate, s)
         if skipped:
             detail += f"; {skipped} already queued and not added again"
-        return jsonify({"job": job, "detail": detail})
+        if finished:
+            detail += f"; {len(finished)} already passed in the ERP and left out"
+        return jsonify({"job": job, "detail": detail, "already_passed": sorted(e.get("pi_number") or "" for e in finished.values())})
     return jsonify({"queue": wk.list_queue(), "running": wk.read_running(),
                     "done": wk.list_done(20)})
+
+
+def _all_passed(entries) -> str:
+    """The answer when nothing is left to check, because every PI was passed in the ERP before."""
+    entries = list(entries)
+    if len(entries) == 1:
+        return f"{entries[0].get('pi_number')}: {actions.already(entries[0])}. It is not checked again."
+    return f"All {len(entries)} PIs were already passed in the ERP. They are not checked again."
 
 
 def _meant(selected, shown) -> dict:
@@ -806,6 +831,9 @@ def _queue_retry(exec_id, index, batch=None):
     except (OSError, ValueError, TypeError, KeyError, IndexError):
         return None, "This PI was not found in the run.", 404
     pi = row.get("pi_number") or ""
+    done = actions.passed().get(actions.norm(pi))
+    if done:
+        return None, _all_passed([done]), 409
     if not execlog.retryable(row) and not wk.retry_pending(pi):
         return None, f"{pi} has no failed check to retry.", 409
     s = cs.get_settings()
@@ -836,6 +864,11 @@ def api_jobs_control():
         wk.clear_interrupted()
         # the PIs of that run, by number: the list may have changed since
         numbers = {p["id"]: p["pi_number"] for p in meta.get("pis", []) if p.get("id") and p.get("pi_number")}
+        done = actions.passed()
+        finished = {i: done[actions.norm(n)] for i, n in numbers.items() if actions.norm(n) in done}
+        if finished and len(finished) == len(numbers):
+            return jsonify({"error": _all_passed(finished.values())}), 409
+        numbers = {i: n for i, n in numbers.items() if i not in finished}
         sel = list(numbers) or meta.get("selected") or "all"
         busy = wk.active_ids()
         if "*" in busy or (sel == "all" and busy) or (sel != "all" and busy & set(sel)):
@@ -849,7 +882,9 @@ def api_jobs_control():
                              pi_numbers=numbers,
                              title=f"Rerun of {src}")
         detail = _kick_worker(simulate, s)
-        return jsonify({"job": job, "detail": detail})
+        if finished:
+            detail += f"; {len(finished)} already passed in the ERP and left out"
+        return jsonify({"job": job, "detail": detail, "already_passed": sorted(e.get("pi_number") or "" for e in finished.values())})
     if cmd not in ("pause", "resume", "stop"):
         return jsonify({"error": "command must be pause|resume|stop|rerun"}), 400
     run = wk.read_running()
