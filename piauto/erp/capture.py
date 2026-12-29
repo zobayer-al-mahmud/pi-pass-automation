@@ -1060,8 +1060,10 @@ def capture_submitted(save_dir, *, max_pis=10, settings=None, status_cb=None,
             if direct.t:
                 step("preview_opening", "active", "Fetching from the ERP report server")
             step("attachment_opening", "active", "Opening Document Storage")
+            pressed = time.time()
             click_rel("attachment_btn", pause=0.5)
             store = until({"docstore"}, float(qpause.get("docstore_timeout", 45.0)), 3.0)
+            answers_in = time.time() - pressed                  # how quick the ERP is at the moment
             files, empty = None, 0
             while store == "docstore" and not files and empty < 8:       # the list fills in after the screen
                 time.sleep(0.6)
@@ -1120,12 +1122,18 @@ def capture_submitted(save_dir, *, max_pis=10, settings=None, status_cb=None,
             # Document Storage's Download button and the Preview never opened). Close it via Action -> Exit
             # (the same Exit used to return to the grid), which returns to the calling PI Entry form.
             # Read-only: we only downloaded a file, we never changed Document Storage.
-            _focus_frame(hwnd)
             on("docstore", "entry", "register")
-            if _screen(ox, oy) in ("docstore", "unknown"):
+            for patience in (min(30.0, 6.0 + 3 * answers_in),) * 2 + (30.0,):
+                # Right after a download the click can be lost (29 Dec 2026). Then once more, but only while Document
+                # Storage is really the open screen and a slow answer would have come: an Exit too many closes the PI.
+                _focus_frame(hwnd)
+                seen = _screen(ox, oy) or until({"docstore", "entry", "register"}, 15.0)
+                if seen not in ("docstore", "unknown"):
+                    break
                 click_rel("action_menu", pause=0.8)
                 click_rel("action_exit", pause=0.5)
-                until({"entry", "register"}, 30.0, 1.5)
+                if until({"entry", "register"}, patience, 1.5):
+                    break
             shot(f"pi{idx}_02b_back_to_entry.png")
             if _screen(ox, oy) is None:
                 signed_in(session_trouble())
@@ -1147,6 +1155,10 @@ def capture_submitted(save_dir, *, max_pis=10, settings=None, status_cb=None,
                 step("preview_opening", "done", "Fetched from the ERP report server")
                 step("preview_opened", "done", f"Saved as {os.path.basename(erp_pdf)}")
             else:
+                seen = _screen(ox, oy)
+                if seen in ("docstore", "register"):         # the Preview button is only on PI Entry
+                    raise NotReady("Document Storage could not be closed, so the Preview could not be opened" if seen == "docstore"
+                                   else "The PI was closed before its Preview was opened")
                 already = set(_safari_report_url())
                 step("preview_opening", "active", "Opening the ERP Preview")
                 click_rel("preview_btn", pause=0.5)

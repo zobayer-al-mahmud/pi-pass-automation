@@ -55,6 +55,8 @@ def run(preview_src, attachment_src, save_dir, *, pi="CY261211", direct=None, pr
             st["screen"] = "docstore"
         elif name == "docstore_download" and scr == "docstore":
             st["dialog"] = dialog
+        elif name == "action_exit" and st.get("lost_exits"):  # still busy with the file: the click is lost
+            st["lost_exits"] -= 1
         elif name == "action_exit":                          # one exit too many closes the register
             st["screen"] = {"docstore": "entry", "entry": "register"}.get(scr, "home")
         elif name in ("attachment_btn", "docstore_download"):
@@ -74,7 +76,7 @@ def run(preview_src, attachment_src, save_dir, *, pi="CY261211", direct=None, pr
                     st["dialog"] = False
                     shutil.copy(attachment_src, st["typed"])
                     os.utime(st["typed"], (st["t"] + 0.5, st["t"] + 0.5))
-                if name == "preview_btn" and preview_opens:
+                if name == "preview_btn" and preview_opens and st["screen"] == "entry":
                     st["preview"] = True
                     st["seen_at"] = st["t"] + 3.0                    # the browser needs a moment
 

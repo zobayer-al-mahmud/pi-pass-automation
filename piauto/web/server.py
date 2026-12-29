@@ -1516,6 +1516,36 @@ def api_pc_check():
     return jsonify(desktop.look())
 
 
+SHOTS = os.path.join(LOG_DIR, "autorun_shots")
+
+
+@app.route("/api/shots")
+@login_required
+def api_shots():
+    """The newest pictures the bot took of the ERP while it worked, for finding out why a step failed."""
+    try:
+        files = sorted((f for f in os.scandir(SHOTS) if f.name.endswith(".png")), key=lambda f: f.stat().st_mtime, reverse=True)[:60]
+    except OSError:
+        files = []
+    return jsonify([{"name": f.name, "time": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(f.stat().st_mtime))} for f in files])
+
+
+@app.route("/api/shots/<name>")
+@login_required
+def api_shot(name):
+    """One of them, only the part where the ERP window stands: the rest of the desktop is nobody's business."""
+    import io
+    from PIL import Image
+    from ..erp.capture import FRAME
+    path = os.path.join(SHOTS, os.path.basename(name))
+    if name != os.path.basename(name) or not name.endswith(".png") or not os.path.isfile(path):
+        abort(404)
+    out = io.BytesIO()
+    with Image.open(path) as im:
+        im.convert("RGB").crop((FRAME["x"], FRAME["y"], FRAME["x"] + FRAME["w"], FRAME["y"] + FRAME["h"])).save(out, "PNG")
+    return Response(out.getvalue(), mimetype="image/png", headers={"Cache-Control": "no-store"})
+
+
 # --- accounts ----------------------------------------------------------------
 # Changes are accepted by POST with a JSON body only. A page of another site cannot send that with the
 # user's cookie: the browser asks this server first, and it never allows it.

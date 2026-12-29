@@ -125,3 +125,17 @@ def test_the_previous_pi_is_not_taken_for_the_searched_one():
     assert not cap._is_selected("CY261213", "2400119042", "CY261210")           # the whole list, not this PI
     assert not cap._is_selected("CY261213", "", "CY261210")
     cap._READ_AS.clear()
+
+
+@pytest.mark.parametrize("lost", [1, 2])
+def test_an_exit_that_is_lost_after_the_download_is_repeated(tmp_path, lost):
+    """29 Dec 2026, a PC with 100% scaling: Document Storage stayed open and the Preview was clicked on it."""
+    pairs, _, clicks, steps = capture_sim.run(PREVIEW, ATT, tmp_path, st={"lost_exits": lost})
+    assert pairs and ("preview_opened", "done") in steps
+    assert clicks[-3:] == ["preview_btn", "action_menu", "action_exit"] and clicks.count("action_exit") == 2 + lost
+
+
+def test_document_storage_that_never_closes_is_named_and_not_the_preview(tmp_path):
+    st = {"lost_exits": 99}
+    pairs, _, clicks, _ = capture_sim.run(PREVIEW, ATT, tmp_path, st=st)
+    assert not pairs and "preview_btn" not in clicks and any("could not be closed" in (m or "") for m in st["messages"])

@@ -126,3 +126,23 @@ def test_the_check_of_the_pc_knows_both_scalings(monkeypatch):
         monkeypatch.setattr(desktop, "scaling", lambda: percent)
         monkeypatch.setattr(desktop, "screen", lambda: size)
         assert desktop.report()["ready"] is ready, (percent, size, desktop.report())
+
+
+def test_the_pictures_of_a_run_can_be_seen_in_the_panel_but_not_the_rest_of_the_desktop(tmp_path, monkeypatch):
+    import io
+    from piauto.web import server
+    im = Image.new("RGB", (1920, 1080), (255, 0, 0))
+    im.paste((0, 255, 0), (320, 60, 1600, 980))
+    im.save(tmp_path / "pi1_03_preview.png")
+    (tmp_path / "notes.txt").write_text("x")
+    monkeypatch.setattr(server, "SHOTS", str(tmp_path))
+    c = server.app.test_client()
+    assert c.get("/api/shots").status_code == 401 and c.get("/api/shots/pi1_03_preview.png").status_code == 401
+    with c.session_transaction() as s:
+        s["user"] = "admin"
+    assert [x["name"] for x in c.get("/api/shots").json] == ["pi1_03_preview.png"]
+    r = c.get("/api/shots/pi1_03_preview.png")
+    got = Image.open(io.BytesIO(r.data))
+    assert r.mimetype == "image/png" and got.size == (1280, 920) and got.getcolors() == [(1280 * 920, (0, 255, 0))]
+    for bad in ("notes.txt", "..%5Cnotes.txt", "nothing.png"):
+        assert c.get("/api/shots/" + bad).status_code == 404
