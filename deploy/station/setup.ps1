@@ -18,6 +18,8 @@ try {
     if (-not $Code) { $Code = Read-Host ('The code from the panel' + $(if ($known) { ' (leave empty to only update the program)' })) }
     if (-not $Code -and -not $known) { throw 'A code is needed. Sign in to the panel and press Show code.' }
 
+    if ((Test-Path (Join-Path $to 'logs\jobs\running.json')) -and -not $NoStart) { throw 'A run is going on or paused. Press Stop in the panel, then open Setup.cmd again.' }
+
     # one screen, one mouse, one ERP window: only one account can work on them
     $others = @(Get-ChildItem $Base -Directory -ErrorAction SilentlyContinue | Where-Object { $_.FullName -ne $to -and (Test-Path (Join-Path $_.FullName 'config\station.yaml')) })
     if ($others -and -not $NoStart) {
@@ -42,6 +44,10 @@ try {
     }
     Push-Location $to
     try {
+        if (-not $NoStart) {                                              # the earlier version may still be waiting for work
+            $left = & $python -c "from piauto import worker; print(worker.end_waiting())"
+            if ("$left".Trim()) { throw "$left" }
+        }
         if ($Code) {
             & $python -m piauto.station --pair $Code --account $User --server $server
             if ($LASTEXITCODE) { throw 'This PC was not connected.' }

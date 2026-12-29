@@ -26,6 +26,7 @@ import glob
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -1184,6 +1185,11 @@ def process_one(settings=None) -> str:
             with _Heartbeat(job["job_id"]):
                 exec_id = execute_job(job, settings=settings)
         finally:
+            try:
+                from .erp import capture
+                capture.give_back()                  # the ERP window as the user had it
+            except Exception:  # noqa: BLE001 - only a convenience
+                pass
             if (read_running() or {}).get("job_id") == job["job_id"]:      # it ended before it could tidy up
                 try:
                     os.remove(RUNNING)
@@ -1191,6 +1197,28 @@ def process_one(settings=None) -> str:
                     pass
         _beat("idle")
         return exec_id
+
+
+def start():
+    """A worker of its own, which goes on when the program that started it ends."""
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    subprocess.Popen([sys.executable, "-m", "piauto.worker"], cwd=ROOT, creationflags=flags, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+
+
+def end_waiting(seconds=15.0) -> str:
+    """For an update: end a worker that has nothing to do. '' when none is left, else why it is still there. It is asked
+    to end; the program that asks may not have the right to end it."""
+    if read_running():
+        return "A run is going on or paused. Press Stop in the panel first"
+    if worker_status().get("state") not in ("idle", "busy"):
+        return ""
+    send_control("shutdown")
+    end = time.time() + seconds
+    while time.time() < end and worker_status().get("state") in ("idle", "busy"):
+        time.sleep(0.2)
+    clear_control()
+    return "" if worker_status().get("state") not in ("idle", "busy") else "The earlier version is still running. Restart the PC"
 
 
 def serve(poll_interval=POLL_INTERVAL):
@@ -1216,6 +1244,12 @@ def serve(poll_interval=POLL_INTERVAL):
             print("[worker] shutdown", flush=True)
             return
         try:
+            if code_stamp() != CODE:              # the program was updated while this one waited, perhaps in a paused run
+                print("[worker] the program was changed; the new version takes over", flush=True)
+                _beat("stopped")
+                guard.__exit__()
+                start()
+                return
             settings = cs.get_settings()
             if list_queue():
                 if not process_one(settings=settings):

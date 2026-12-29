@@ -149,6 +149,7 @@ def look() -> dict:
     x0, y0, x1, y1 = cap._focus_frame(cap._find_forms_hwnd())
     out["window"] = [x1 - x0, y1 - y0]
     shows = cap._screen(x0, y0)
+    cap.give_back()
     if abs(x1 - x0 - cap.FRAME["w"]) > 12 or abs(y1 - y0 - cap.FRAME["h"]) > 12:
         out["say"].append(f"The ERP window could not be set to its size ({x1 - x0} x {y1 - y0} instead of "
                           f"{cap.FRAME['w']} x {cap.FRAME['h']} pixels). Close the ERP, open it again and check once more.")

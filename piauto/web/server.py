@@ -651,11 +651,7 @@ def _worker_alive() -> bool:
 
 
 def _launch_worker():
-    flags = (getattr(subprocess, "DETACHED_PROCESS", 0)
-             | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
-    subprocess.Popen([sys.executable, "-m", "piauto.worker"], cwd=cs.ROOT, creationflags=flags,
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, close_fds=True)
+    wk.start()
 
 
 def _refresh_worker() -> bool:
@@ -667,8 +663,8 @@ def _refresh_worker() -> bool:
         return False
     try:
         os.kill(st["pid"], signal.SIGTERM)
-    except OSError:
-        return False
+    except OSError:                              # started with more rights than this panel: it is asked to end
+        return not wk.end_waiting(8)
     for _ in range(50):
         if wk.worker_status()["state"] == "stopped":
             break

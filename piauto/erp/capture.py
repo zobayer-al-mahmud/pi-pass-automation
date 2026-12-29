@@ -621,12 +621,35 @@ def _where(hwnd):
         return None
 
 
+_as_it_was: dict = {}               # window -> where the user had it, in real pixels
+
+
+def give_back() -> None:
+    """Put the ERP window back to the place and size it had before the bot set its own. Not when somebody has moved it
+    since: then that is what is wanted."""
+    import win32gui
+    while _as_it_was:
+        hwnd, (before, ours) = _as_it_was.popitem()
+        try:
+            if ours and win32gui.IsWindow(hwnd) and tuple(win32gui.GetWindowRect(hwnd)) == ours != before:
+                win32gui.MoveWindow(hwnd, before[0], before[1], before[2] - before[0], before[3] - before[1], True)
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def _focus_frame(hwnd):
     import win32gui
     import win32con
     win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+    if hwnd not in _as_it_was:
+        try:
+            _as_it_was[hwnd] = (tuple(win32gui.GetWindowRect(hwnd)), None)
+        except Exception:  # noqa: BLE001
+            pass
     try:
         view.move(hwnd, FRAME["x"], FRAME["y"], FRAME["w"], FRAME["h"])
+        if hwnd in _as_it_was:
+            _as_it_was[hwnd] = (_as_it_was[hwnd][0], tuple(win32gui.GetWindowRect(hwnd)))
     except Exception:
         pass
     try:
