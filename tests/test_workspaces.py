@@ -279,8 +279,20 @@ def test_a_desktop_that_cannot_be_worked_is_said_and_not_clicked(monkeypatch, on
     monkeypatch.setattr(desktop.os, "name", "nt")
     monkeypatch.setattr(desktop, "_on_screen", lambda: on)
     monkeypatch.setattr(desktop, "_locked", lambda: locked)
+    monkeypatch.setattr(desktop, "scaling", lambda: 125)
     t = desktop.trouble()
     assert (words in t and desktop.pc() in t) if words else t == ""
+
+
+@pytest.mark.parametrize("percent, stops", [(100, True), (150, True), (125, False), (0, False)])
+def test_another_display_scaling_is_said_before_anything_is_clicked(monkeypatch, percent, stops):
+    """29 Dec 2026: on a PC with 100% the PI Register was open and the run only said that it was not."""
+    monkeypatch.setattr(desktop.os, "name", "nt")
+    monkeypatch.setattr(desktop, "_on_screen", lambda: True)
+    monkeypatch.setattr(desktop, "_locked", lambda: False)
+    monkeypatch.setattr(desktop, "scaling", lambda: percent)
+    t = desktop.trouble()
+    assert (f"is {percent}%" in t and "set Scale to 125%" in t) if stops else t == ""
 
 
 def test_an_erp_in_the_session_of_somebody_else_is_named(monkeypatch):

@@ -186,6 +186,8 @@ the ERP, with its own settings, rules, PI list, runs, reports, documents, ERP ac
 - **VNC:** install it as the Windows user who is on the screen in VNC. The program works only the desktop of its own Windows session. It
   says so, and waits, when that session is not on the screen, the desktop is locked, or the ERP is open in another user's session.
   *Check this PC* on *PI Register & Live* looks at all that. One Windows session is worked by one account at a time.
+- **Screen of every automation PC:** 1920 x 1080 with a display scaling of **125%** (Settings > System > Display). The positions in the ERP
+  were measured like that; with another scaling the program says so and clicks nothing.
 - **The Super Admin looks in:** *Workspace* in the menu, view only, except *Stop*. What another PC sends is shown as text only, never run.
 - **Making the setup file:** `python deploy/station/build.py --server http://<server>:8750`, after every change of the program. It writes
   `dist/PI-Pass-Automation-setup.zip` (never committed); it holds no account, password, employee number or data.

@@ -10,7 +10,9 @@ from __future__ import annotations
 import os
 import platform
 
-NEEDED = (1600, 980)                      # the ERP window is 1280 x 920 and is put at 320, 60 (capture.FRAME)
+# Every position in the ERP was measured on such a screen (capture.py, approve.py). Windows draws the ERP larger or
+# smaller with the display scaling, so with another one the bot would read and click beside the right places.
+SCREEN, SCALE = (1920, 1080), 125
 
 
 def pc() -> str:
@@ -49,6 +51,24 @@ def _java_sessions() -> set:
             if (name or "").lower() in ("java.exe", "javaw.exe", "jp2launcher.exe")}
 
 
+def scaling() -> int:
+    """The display scaling of the main screen in percent, 0 when it is not known."""
+    import ctypes
+    from ctypes import wintypes
+    user32, value = ctypes.WinDLL("user32"), ctypes.c_int()
+    user32.MonitorFromPoint.restype = ctypes.c_void_p
+    user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+    main = ctypes.c_void_p(user32.MonitorFromPoint(wintypes.POINT(0, 0), 1))
+    return value.value if ctypes.WinDLL("shcore").GetScaleFactorForMonitor(main, ctypes.byref(value)) == 0 else 0
+
+
+def wrong_scaling() -> str:
+    now = scaling()
+    return "" if now in (0, SCALE) else (
+        f"The display scaling of {pc()} is {now}%, but the automation needs {SCALE}%: the ERP is drawn in another size and cannot be read "
+        f"or clicked safely. On {pc()} open Settings > System > Display, set Scale to {SCALE}%, then close the ERP and open it again.")
+
+
 def trouble() -> str:
     """'' when mouse and keyboard reach the desktop, else what a person has to do. What cannot be found out is not
     a reason to stop."""
@@ -60,6 +80,7 @@ def trouble() -> str:
                     "Windows user who runs it, at the PC or through VNC, and keep that session open.")
         if _locked():
             return f"The desktop of {pc()} is locked. Unlock it, at the PC or through VNC, and leave it unlocked during the run."
+        return wrong_scaling()
     except Exception:  # noqa: BLE001
         pass
     return ""
@@ -100,8 +121,10 @@ def report() -> dict:
     try:
         out["erp"] = bool(cap._find_forms_hwnd())
         w, h = out["screen"] = list(screen())
-        if w < NEEDED[0] or h < NEEDED[1]:
-            out["say"].append(f"The main screen of {pc()} has {w} x {h} pixels. The automation needs at least {NEEDED[0]} x {NEEDED[1]}.")
+        out["scaling"] = scaling()
+        if (w, h) != SCREEN:
+            out["say"].append(f"The main screen of {pc()} has {w} x {h} pixels. The automation was measured for {SCREEN[0]} x {SCREEN[1]}. "
+                              "Set that resolution under Settings > System > Display.")
         if not ocr.available():
             out["say"].append("Text recognition (Tesseract) is not installed there, so the ERP screen cannot be read.")
     except Exception:  # noqa: BLE001 - not on Windows
@@ -127,9 +150,9 @@ def look() -> dict:
     shows = cap._screen(x0, y0)
     if abs(x1 - x0 - cap.FRAME["w"]) > 12 or abs(y1 - y0 - cap.FRAME["h"]) > 12:
         out["say"].append(f"The ERP window could not be set to its size ({x1 - x0} x {y1 - y0} instead of "
-                          f"{cap.FRAME['w']} x {cap.FRAME['h']} pixels). Set the display scaling of {pc()} to 100% and try again.")
+                          f"{cap.FRAME['w']} x {cap.FRAME['h']} pixels). Close the ERP, open it again and check once more.")
     elif shows != "register":
-        out["say"].append("The PI Register was not recognised in the ERP window. Open it with the submitted list. If it is open, the "
-                          f"display scaling of {pc()} is probably different: set it to 100% and try again.")
+        out["say"].append("The PI Register was not recognised in the ERP window. Open it with the submitted list. If it is open, close the "
+                          "ERP and open it again, so that it takes over the display scaling, and check once more.")
     out["ready"] = not out["say"]
     return out
