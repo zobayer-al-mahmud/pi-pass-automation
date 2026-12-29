@@ -19,7 +19,7 @@ from __future__ import annotations
 import os
 import re
 
-from .. import capmanifest, control
+from .. import capmanifest, control, desktop
 from ..control import clock as time          # every wait can be paused or stopped
 
 
@@ -486,9 +486,12 @@ def lost_session(text) -> str:
 
 def session_trouble() -> str:
     """'' while the ERP session looks alive, else what is wrong. Looks at the whole ERP window; reads only."""
+    elsewhere = desktop.trouble()
+    if elsewhere:
+        return elsewhere
     hwnd = _find_forms_hwnd()
     if not hwnd:
-        return "The ERP window is closed."
+        return desktop.no_erp()
     import pyautogui
     try:
         import pytesseract
@@ -509,9 +512,12 @@ def session_trouble() -> str:
 def session_ready() -> str:
     """'' when the ERP is signed in and shows the PI Register, else what is still missing. Asked when the
     user presses Resume after a lost session."""
+    elsewhere = desktop.trouble()
+    if elsewhere:
+        return elsewhere
     hwnd = _find_forms_hwnd()
     if not hwnd:
-        return "The ERP window is still closed. " + LOGIN
+        return desktop.no_erp() + " " + LOGIN
     _minimize_safari()
     ox, oy = _focus_frame(hwnd)[:2]
     trouble = session_trouble()
@@ -888,7 +894,7 @@ def capture_submitted(save_dir, *, max_pis=10, settings=None, status_cb=None,
                 "The ERP is not on the PI Register. Open the PI Register with the submitted list and nothing covering it, "
                 "then press Resume.")
         else:
-            why = "The ERP window is closed. " + LOGIN
+            why = (desktop.trouble() or desktop.no_erp()) + " " + LOGIN
         if not control.hold(why, verify=session_ready):
             cb(stage="capture", ok=False, message="The ERP is not on the PI Register" if hwnd else
                "ERP Forms window not found — is it logged in?")

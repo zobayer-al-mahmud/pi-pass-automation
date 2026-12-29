@@ -7,7 +7,8 @@ It starts the panel in production mode, for this PC only, and an SSH connection 
 passes the users' requests on. Whatever ends is started again. It needs a signed-in, unlocked Windows desktop,
 because the ERP is worked with the mouse and keyboard. While it runs, Windows does not go to sleep by itself:
 the other users' requests are no mouse or keyboard input, and a sleeping PC is offline for all of them. The connection is described in config/service.yaml (see
-config/service.example.yaml); without that file only the panel on this PC runs. Record: logs/service.log.
+config/service.example.yaml); without that file only the panel on this PC runs. On the PC of an Admin
+config/station.yaml takes its place: that PC asks the central panel for its user's requests (piauto/station.py). Record: logs/service.log.
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ import logging
 import logging.handlers
 import os
 import re
+import secrets
 import subprocess
 import sys
 import time
@@ -23,11 +25,14 @@ import urllib.request
 
 import yaml
 
+from . import station
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CONFIG = os.path.join(ROOT, "config", "service.yaml")
 LOGS = os.path.join(ROOT, "logs")
 STOP = os.path.join(LOGS, "service.stop")
 PORT = 8750
+MUTEX = "Local\\piauto.service"               # one per Windows session
 CHECK_SECONDS, FAILS = 10, 6                     # a panel that does not answer for a minute is started again
 _WINDOWLESS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 log = logging.getLogger("piauto.service")
@@ -72,6 +77,7 @@ class Child:
     def __init__(self, name: str, command: list, env: dict = None):
         self.name, self.command, self.env = name, command, env
         self.p, self.started, self.tries, self.next = None, 0.0, 0, 0.0
+        self.port = PORT                             # of the panel
 
     def tend(self, now: float) -> None:
         if self.p and self.p.poll() is None:
@@ -105,6 +111,18 @@ class Child:
                 self.p.kill()
 
 
+def _screen_is_taken():
+    """The handle that says this Windows session has its automation, or None when another one is running. There is one
+    mouse, one keyboard and one ERP window, so two programs, also of two accounts, must never work them at once."""
+    if os.name != "nt":
+        return True
+    import win32api
+    import win32event
+    import winerror
+    h = win32event.CreateMutex(None, False, MUTEX)
+    return None if win32api.GetLastError() == winerror.ERROR_ALREADY_EXISTS else h
+
+
 def _only_one():
     """The open lock file, or None when another service is running."""
     f = open(os.path.join(LOGS, "service.lock"), "a+")
@@ -127,6 +145,12 @@ def _children() -> list:
     out = [Child("panel", [python, "-m", "piauto.web", "--host", "127.0.0.1", "--port", str(PORT)],
                  {**os.environ, "PIAUTO_PRODUCTION": "1", "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"})]
     try:
+        cfg = station.config()
+        if cfg:                                  # the PC of an Admin: no accounts here, only the central panel is answered
+            env = {**out[0].env, "PIAUTO_STATION_SECRET": secrets.token_urlsafe(32), "PIAUTO_CENTRAL": cfg["server"]}
+            out[0].env, out[0].port = env, int(cfg.get("port") or PORT)
+            out[0].command[-1] = str(out[0].port)
+            return out + [Child("station", [python, "-m", "piauto.station"], env)]
         command = connection()
         if command:
             out.append(Child("connection", command))
@@ -149,6 +173,13 @@ def run() -> int:
     log.setLevel(logging.INFO)
     if os.path.exists(STOP):
         os.remove(STOP)
+    mine = _screen_is_taken()
+    if mine is None:
+        log.error("another P.I Pass Automation is already running in this Windows session. This one was not started")
+        log.removeHandler(h)
+        h.close()
+        lock.close()
+        return 1
     children = _children()
     for c in children:
         path = os.path.join(LOGS, f"service_{c.name}.log")
@@ -164,7 +195,7 @@ def run() -> int:
             for c in children:
                 c.tend(now)
             if now - checked >= CHECK_SECONDS:
-                silent = 0 if children[0].p is None or answers() else silent + 1
+                silent = 0 if children[0].p is None or answers(children[0].port) else silent + 1
                 checked = time.monotonic()
                 if silent >= FAILS:
                     log.error("the panel does not answer; it is started again")
@@ -179,6 +210,7 @@ def run() -> int:
         if os.path.exists(STOP):
             os.remove(STOP)
         lock.close()
+        del mine
         log.removeHandler(h)
         h.close()
     return 0

@@ -2,11 +2,12 @@
 #   powershell -ExecutionPolicy Bypass -File deploy\autostart.ps1            add it and start it
 #   powershell -ExecutionPolicy Bypass -File deploy\autostart.ps1 -Remove    stop it and take it away
 # A shortcut in the Startup folder, not a Windows service: the ERP needs the desktop of a signed-in user.
-param([switch]$Remove)
+# -Python: the python.exe to use, on a PC where it is not installed for Windows (deploy/station).
+param([switch]$Remove, [string]$Python)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $link = Join-Path ([Environment]::GetFolderPath('Startup')) 'P.I Pass Automation.lnk'
-$python = (Get-Command python).Source
+if (-not $Python) { $Python = (Get-Command python).Source }
 $pythonw = Join-Path (Split-Path -Parent $python) 'pythonw.exe'
 if (-not (Test-Path $pythonw)) { throw "pythonw.exe was not found beside $python" }
 

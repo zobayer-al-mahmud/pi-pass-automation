@@ -35,7 +35,7 @@
   {% if change %}
   <form class="card" id="change">
     <h1>Choose a new password</h1>
-    <div class="sub">Signed in as {{ change }}. {% if by_admin %}Your password was set by another admin.{% else %}This account still has its first password.{% endif %} Choose your own to go on.</div>
+    <div class="sub">Signed in as {{ change }}. {% if by_admin %}Your password was set by the Super Admin.{% else %}This account still has its first password.{% endif %} Choose your own to go on.</div>
     <div class="err" id="err" role="alert" hidden></div>
     <label for="pw1">New password</label>
     <input id="pw1" type="password" autocomplete="new-password" minlength="{{ least }}" required autofocus>
@@ -61,7 +61,7 @@
   {% else %}
   <form class="card" method="post" action="/login">
     <h1>P.I Pass Automation</h1>
-    <div class="sub">Superadmin panel — sign in</div>
+    <div class="sub">Sign in with your own account</div>
     {% if error %}<div class="err">{{ error }}</div>{% endif %}
     <label for="u">Username</label>
     <input id="u" name="username" autofocus autocomplete="username">

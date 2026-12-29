@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Automation PC · P.I Pass Automation</title>
+<script>try{ if(localStorage.theme==="light") document.documentElement.dataset.theme="light"; }catch(_){}</script>
+<style>
+  :root { color-scheme:dark; --back:#0b1220; --card:#111827; --edge:#1f2937; --text:#e2e8f0; --muted:#94a3b8; --field:#0b1220; }
+  :root[data-theme=light] { color-scheme:light; --back:#f4f6fa; --card:#fff; --edge:#d3dbe6; --text:#0f172a; --muted:#51607a; --field:#f4f6fa; }
+  * { box-sizing:border-box; }
+  body { font:15px/1.6 -apple-system,Segoe UI,Roboto,system-ui,sans-serif; margin:0; min-height:100vh; display:grid; place-items:center; background:var(--back); color:var(--text); }
+  main { background:var(--card); border:1px solid var(--edge); border-radius:16px; padding:32px; width:min(620px,94vw); margin:24px 0; }
+  h1 { font-size:20px; margin:0 0 8px; } p { margin:0 0 14px; } .muted { color:var(--muted); font-size:13px; }
+  ol { padding-left:20px; margin:18px 0; } li { margin-bottom:16px; }
+  button, a.btn { display:inline-block; margin-top:8px; padding:9px 16px; border:0; border-radius:9px; background:#2563eb; color:#fff; font:600 14px inherit; font-family:inherit; cursor:pointer; text-decoration:none; }
+  code { background:var(--field); border:1px solid var(--edge); border-radius:7px; padding:2px 7px; } #code { display:block; font:700 26px ui-monospace,Consolas,monospace; letter-spacing:.12em; margin-top:10px; min-height:1.2em; }
+  footer { border-top:1px solid var(--edge); margin-top:22px; padding-top:14px; font-size:13px; } footer a { color:var(--muted); margin-right:16px; } .err { color:#ef4444; }
+</style></head>
+<body><main>
+  {% if viewing %}
+  <h1>The workspace of {{ target }} is not connected</h1>
+  <p>{% if pc %}It is on the PC <b>{{ pc }}</b>, which is switched off, asleep or not signed in to Windows.{% else %}{{ target }} has not connected a PC yet.{% endif %} This page looks again every 15 seconds.</p>
+  <button onclick="back()">Back to my workspace</button>
+  {% elif pc %}
+  <h1>Your automation PC {{ pc }} is not connected</h1>
+  <p>Your workspace is on that PC. Switch it on and sign in to Windows; the program starts by itself. This page looks again every 15 seconds.</p>
+  <details><summary>Use another PC, or connect this one again</summary>{{ self.steps() }}</details>
+  {% else %}
+  <h1>Connect your automation PC</h1>
+  <p>Your account has a workspace of its own on <b>the PC where you use the ERP</b>. The automation works with the ERP window, mouse and keyboard of that PC. Do this once, on that PC, also when you reach it through VNC:</p>
+  {{ self.steps() }}
+  {% endif %}
+  {% if false %}{% block steps %}
+  <ol>
+    <li>Download the setup file and unpack it (right click, <i>Extract All</i>).<br>{% if package %}<a class="btn" href="/station/package">Download setup file</a>{% else %}<span class="err">The setup file has not been made yet. Ask the Super Admin.</span>{% endif %}</li>
+    <li>Get a code. It works once, for {{ minutes }} minutes.<br><button onclick="code()">Show code</button><span id="code" role="status"></span></li>
+    <li>In the unpacked folder open <code>Setup.cmd</code> and enter the code. No administrator rights are needed.</li>
+    <li>This page then opens your workspace by itself. Open the ERP on that PC with the PI Register and press <i>Check this PC</i> before the first run.</li>
+  </ol>
+  {% endblock %}{% endif %}
+  <footer><span class="muted">Signed in as {{ user }}</span> &nbsp; <a href="/password">Change password</a><a href="/logout">Sign out</a></footer>
+</main>
+<script>
+  const post = (path, body) => fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  async function code() { const r = await post("/api/accounts/pair", {}), d = await r.json();
+    document.getElementById("code").textContent = r.ok ? d.code.slice(0, 5) + "-" + d.code.slice(5) : d.error; }
+  async function back() { await post("/api/workspace", {username: {{ user|tojson }}}); location.href = "/"; }
+  setInterval(async () => { try { const r = await fetch("/api/workspace"); if (r.status === 401) location.href = "/login"; else if ((await r.json()).online) location.href = "/"; } catch (_) {} }, 15000);
+</script>
+</body></html>

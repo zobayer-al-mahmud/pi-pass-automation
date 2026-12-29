@@ -37,7 +37,9 @@ def _configure_cmd():
     os.environ.setdefault("OMP_THREAD_LIMIT", "1")
     if shutil.which("tesseract"):
         return
-    for cand in (r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+    here = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    for cand in (os.path.join(here, "tesseract", "tesseract.exe"),       # came with the setup of an Admin's PC
+                 r"C:\Program Files\Tesseract-OCR\tesseract.exe",
                  r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
                  os.path.expandvars(r"%LOCALAPPDATA%\Programs\Tesseract-OCR\tesseract.exe")):
         if os.path.exists(cand):

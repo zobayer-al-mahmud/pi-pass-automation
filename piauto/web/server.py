@@ -10,7 +10,9 @@ profiles, PI register, runtime settings).
 from __future__ import annotations
 
 import argparse
+import base64
 import functools
+import hmac
 import json
 import os
 import re
@@ -22,12 +24,13 @@ import time
 import uuid
 from urllib.parse import urlsplit
 
-from flask import (Flask, jsonify, request, session, redirect, url_for,
+from flask import (Flask, g, jsonify, request, session, redirect, url_for,
                    render_template, Response, abort, send_from_directory)
 from flask.sessions import SecureCookieSessionInterface
 
 from . import accounts
 from . import config_store as cs
+from . import link
 from ..erp.fixture_driver import FixtureERPDriver
 from ..runner import run_once
 from ..runlog import RunLog
@@ -40,7 +43,9 @@ from .. import actions
 from .. import execlog
 from .. import dashboard
 from .. import documents
+from .. import desktop
 from .. import filestore
+from .. import station
 from ..erp import grid
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
@@ -48,7 +53,9 @@ app = Flask(__name__, template_folder="templates", static_folder="static")
 # it back, so alphabetising the keys here would rewrite checklist.yaml in a different order than the
 # criteria are verified in (and shuffle the Fields table in the UI).
 app.json.sort_keys = False
-app.config["SECRET_KEY"] = accounts.secret_key()
+# On the PC of an Admin (piauto/station.py) nobody signs in: only the central panel is answered, by this secret.
+STATION = os.environ.get("PIAUTO_STATION_SECRET") or ""
+app.config["SECRET_KEY"] = uuid.uuid4().hex if STATION else accounts.secret_key()
 # Browsers send the cookies of one address to every port, so other applications on the same address must
 # not use the same name.
 app.config.update(SESSION_COOKIE_NAME="piauto_session", SESSION_COOKIE_SAMESITE="Lax",
@@ -109,6 +116,55 @@ def real_run_only():
             abort(404)
 
 
+# Answered by this program itself. Everything else belongs to a workspace: the Super Admin's is on this PC, that of an
+# Admin on the Admin's own PC. What is not named here can never show one account the data of another.
+CENTRAL = {"static", "healthz", "login", "logout", "new_password", "index", "api_password", "api_accounts", "api_accounts_reset",
+           "api_accounts_active", "api_accounts_delete", "api_accounts_ask", "api_accounts_refuse", "api_accounts_pair",
+           "api_accounts_unpair", "api_workspace", "station_pair", "station_next", "station_reply", "station_package"}
+
+
+def _workspace() -> str:
+    """Whose data the signed-in user is looking at: the own, or as the Super Admin that of a linked account."""
+    view = session.get("view")
+    if view and accounts.role(session["user"]) == accounts.SUPER and accounts.role(view) == accounts.ADMIN_ROLE:
+        return view
+    return session["user"]
+
+
+@app.before_request
+def own_workspace():
+    if STATION:
+        if request.endpoint == "healthz":
+            return None
+        if not hmac.compare_digest(request.headers.get(station.SECRET_HEADER, "").encode(), STATION.encode()):
+            say = "Open the panel at " + os.environ.get("PIAUTO_CENTRAL", "its central address")
+            return (jsonify({"error": say}), 403) if request.path.startswith("/api/") else (say, 403, {"Content-Type": "text/plain"})
+        if request.endpoint in CENTRAL:
+            abort(404)
+        g.station_user = {"username": request.headers.get(station.USER_HEADER) or "", "active": True}
+        session["user"] = g.station_user["username"]
+        return None
+    if request.endpoint in CENTRAL:
+        return None
+    account = accounts.signed_in(session.get("user"), session.get("mark"))
+    if not account or _must_choose(account):
+        return None                              # login_required says so
+    target, change = _workspace(), request.method not in ("GET", "HEAD", "OPTIONS")
+    page = request.headers.get("X-Workspace")
+    if change and page is not None and page != target:
+        return jsonify({"error": "This page shows another workspace. Reload the page first."}), 409
+    viewing = target != account["username"]
+    if viewing and change and not (request.endpoint == "api_jobs_control" and (request.get_json(silent=True) or {}) == {"command": "stop"}):
+        return jsonify({"error": f"You are viewing the workspace of {target}. Only {target} can change something there."}), 403
+    if account["role"] == accounts.SUPER and not viewing:
+        return None                              # on this PC
+    if request.endpoint is None:
+        abort(404)
+    who = account["username"], session.get("mark")
+    return link.forward(target, request, user=account["username"], viewing=viewing,
+                        still=lambda: bool(accounts.signed_in(*who)) and (not viewing or bool(accounts.role(target))))
+
+
 def _number(name, default) -> int:
     try:
         return int(request.args.get(name, default))
@@ -150,7 +206,7 @@ def login_required(fn):
     @functools.wraps(fn)
     def wrap(*a, **k):
         api = request.path.startswith("/api/")
-        account = accounts.signed_in(session.get("user"), session.get("mark"))
+        account = g.get("station_user") or accounts.signed_in(session.get("user"), session.get("mark"))
         if not account:
             if api:
                 return jsonify({"error": "auth required"}), 401
@@ -230,7 +286,13 @@ def logout():
 @app.route("/")
 @login_required
 def index():
-    return render_template("index.html", user=session.get("user"), production=cs.production())
+    user, target = session["user"], _workspace()
+    boss = accounts.role(user) == accounts.SUPER
+    if not (boss and target == user) and not link.online(target):
+        return render_template("station.html", user=user, target=target, viewing=target != user, minutes=accounts.PAIR_MINUTES,
+                               pc=_linked_pc(target), package=os.path.exists(PACKAGE))
+    return render_template("index.html", user=user, production=cs.production(), boss=boss, workspace=target,
+                           viewing=target != user, outdated=not (boss and target == user) and _outdated(target))
 
 
 # --- helpers -----------------------------------------------------------------
@@ -1198,7 +1260,7 @@ def api_stream(exec_id=None):
     ``since`` lets a reconnecting client (page refresh) resume with no loss or duplication."""
     exec_id = exec_id or _active_exec_id()
     since = _number("since", 0)
-    who = session.get("user"), session.get("mark")
+    who, at_station = (session.get("user"), session.get("mark")), bool(STATION)
 
     def gen():
         last, sent, quiet = since, None, 0.0
@@ -1207,7 +1269,7 @@ def api_stream(exec_id=None):
             return
         deadline = time.time() + 1800           # safety cap; the browser reconnects and resumes
         while time.time() < deadline:
-            if not accounts.signed_in(*who):    # disabled, deleted or given another password meanwhile
+            if not at_station and not accounts.signed_in(*who):    # disabled, deleted or given another password meanwhile
                 return
             try:
                 meta = execlog.read_meta(exec_id)   # before the events, so 'done' is never early
@@ -1439,7 +1501,23 @@ def api_status():
         if lines:
             last = json.loads(lines[-1]).get("run_id")
     return jsonify({"auto_actions": actions.enabled(), "settings": s, "register_count": len(reg), "last_run_id": last,
-                    "must_change_password": accounts.must_change(session["user"])})
+                    "must_change_password": not STATION and accounts.must_change(session["user"])})
+
+
+@app.route("/api/pc")
+@login_required
+def api_pc():
+    """The PC on which this workspace's automation works, and what keeps it from working. Only reads."""
+    return jsonify(desktop.report())
+
+
+@app.route("/api/pc/check", methods=["POST"])
+@login_required
+def api_pc_check():
+    """The same with a look at the ERP window, which comes to the front for that. Never during a run."""
+    if wk.read_running() or wk.list_queue():
+        return jsonify({"error": "A run is going on. Check the PC when it has finished."}), 409
+    return jsonify(desktop.look())
 
 
 # --- accounts ----------------------------------------------------------------
@@ -1454,11 +1532,18 @@ def _json_body() -> dict:
 
 @app.errorhandler(accounts.AccountError)
 def account_error(e):
-    return jsonify({"error": str(e)}), 400
+    return jsonify({"error": str(e)}), e.status
 
 
 def _accounts_view():
-    return jsonify({"me": session["user"], "accounts": accounts.overview(), "changes": accounts.changes()})
+    me = session["user"]
+    rows = accounts.overview(me)
+    for a in rows:
+        a["online"] = a["role"] == accounts.SUPER or bool(a["pc"]) and link.online(a["username"])
+        a["outdated"] = a["online"] and a["role"] != accounts.SUPER and _outdated(a["username"])
+        if a["role"] == accounts.SUPER:
+            a["pc"] = desktop.pc()
+    return jsonify({"me": me, "role": accounts.role(me), "accounts": rows, "requests": accounts.requests(me), "changes": accounts.changes(me)})
 
 
 @app.route("/api/account/password", methods=["POST"])
@@ -1474,7 +1559,7 @@ def api_accounts():
     """All accounts and the latest changes, or a new account: {"username", "password"}."""
     if request.method == "POST":
         body = _json_body()
-        accounts.create(body.get("username"), body.get("password"), session["user"])
+        accounts.create(body.get("username"), body.get("password"), session["user"], body.get("role", accounts.ADMIN_ROLE))
     return _accounts_view()
 
 
@@ -1493,14 +1578,139 @@ def api_accounts_active():
     if not isinstance(body.get("active"), bool):
         return jsonify({"error": "active must be true or false"}), 400
     accounts.set_active(body.get("username"), body["active"], session["user"])
+    if not body["active"]:
+        link.forget(str(body.get("username")))
     return _accounts_view()
 
 
 @app.route("/api/accounts/delete", methods=["POST"])
 @login_required
 def api_accounts_delete():
-    accounts.delete(_json_body().get("username"), session["user"])
+    name = _json_body().get("username")
+    accounts.delete(name, session["user"])
+    link.forget(str(name))
     return _accounts_view()
+
+
+@app.route("/api/accounts/request", methods=["POST"])
+@login_required
+def api_accounts_ask():
+    """An Admin asks the Super Admin for another account."""
+    accounts.ask_for(_json_body().get("username"), session["user"])
+    return _accounts_view()
+
+
+@app.route("/api/accounts/refuse", methods=["POST"])
+@login_required
+def api_accounts_refuse():
+    accounts.refuse(_json_body().get("username"), session["user"])
+    return _accounts_view()
+
+
+@app.route("/api/accounts/pair", methods=["POST"])
+@login_required
+def api_accounts_pair():
+    """A code to connect the own PC with. Only for the account itself."""
+    _json_body()
+    return jsonify({"code": accounts.pair_code(session["user"]), "minutes": accounts.PAIR_MINUTES})
+
+
+@app.route("/api/accounts/unpair", methods=["POST"])
+@login_required
+def api_accounts_unpair():
+    name = _json_body().get("username")
+    accounts.unpair(name, session["user"])
+    link.forget(str(name))
+    return _accounts_view()
+
+
+# --- workspaces: one per account, on the account's own PC ------------------------------------
+PACKAGE = os.path.join(cs.ROOT, "dist", "PI-Pass-Automation-setup.zip")
+VERSION = station.version()
+
+
+def _outdated(name) -> bool:
+    return link.online(name) and link.info(name).get("version") != VERSION
+
+
+def _linked_pc(name) -> str:
+    return next((a["pc"] for a in accounts.overview() if a["username"] == name), "")
+
+
+@app.route("/api/workspace", methods=["GET", "POST"])
+@login_required
+def api_workspace():
+    """Which workspace is shown. {"username"}: the Super Admin looks into a linked one, or goes back to the own."""
+    if request.method == "POST":
+        name = _json_body().get("username")
+        if accounts.role(session["user"]) != accounts.SUPER:
+            return jsonify({"error": "Only the Super Admin can look into another workspace."}), 403
+        if name == session["user"]:
+            session.pop("view", None)
+        elif isinstance(name, str) and accounts.role(name) == accounts.ADMIN_ROLE and name in [a["username"] for a in accounts.overview()]:
+            session["view"] = name
+        else:
+            return jsonify({"error": "This account does not exist."}), 404
+    target = _workspace()
+    return jsonify({"workspace": target, "viewing": target != session["user"], "online": accounts.role(target) == accounts.SUPER or link.online(target)})
+
+
+def _station_account() -> str:
+    kind, _, token = request.headers.get("Authorization", "").partition(" ")
+    name = accounts.of_station(token) if kind == "Bearer" else ""
+    if not name:
+        abort(401)
+    return name
+
+
+@app.route("/station/pair", methods=["POST"])
+def station_pair():
+    """A PC with a code from the panel becomes the PC of that account."""
+    who = "pair " + str(request.remote_addr)
+    if _too_many(who):
+        return jsonify({"error": "Too many wrong codes. Wait 5 minutes and try again."}), 429
+    body = _json_body()
+    pc = re.sub(r"[^A-Za-z0-9._-]", "", str(body.get("pc") or ""))[:40] or "PC"
+    try:
+        name, token = accounts.pair(body.get("code"), pc, body.get("account"))
+    except accounts.AccountError:
+        _failed.setdefault(who, []).append(time.time())
+        raise
+    link.forget(name)
+    return jsonify({"account": name, "token": token})
+
+
+@app.route("/station/next", methods=["POST"])
+def station_next():
+    name, about = _station_account(), _json_body()
+    return jsonify({"requests": link.pull(name, {"version": str(about.get("version"))[:20]})})
+
+
+@app.route("/station/reply/<rid>", methods=["POST"])
+def station_reply(rid):
+    name, head = _station_account(), request.headers.get("X-Head")
+    try:
+        if head:
+            head = json.loads(base64.b64decode(head))
+            head = int(head[0]), {str(k): v for k, v in dict(head[1]).items()}
+            if not 200 <= head[0] <= 599:
+                raise ValueError
+        seq = _number("seq", -1)
+        if seq < 0 or (seq == 0) != bool(head):
+            raise ValueError
+    except (ValueError, TypeError, KeyError, IndexError):
+        abort(400)
+    ok = link.push(name, rid, seq, head, request.get_data(), request.args.get("last") == "1")
+    return ("", 200) if ok else ("", 410)
+
+
+@app.route("/station/package")
+@login_required
+def station_package():
+    """The program for the PC of an Admin (deploy/station). It holds no account, token or data."""
+    if not os.path.exists(PACKAGE):
+        return jsonify({"error": "The setup file has not been made yet. Ask the Super Admin."}), 404
+    return send_from_directory(os.path.dirname(PACKAGE), os.path.basename(PACKAGE), as_attachment=True)
 
 
 def main(argv=None):

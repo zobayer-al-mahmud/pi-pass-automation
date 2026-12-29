@@ -26,6 +26,10 @@ tests/screens/
 tests/erp_titles/
 tests/demo_data/
 
+# The setup file for the PCs of the Admins (deploy/station/build.py) and the connection of such a PC
+dist/
+config/station.yaml
+
 # Internal notes
 MEMORY.md
 context.md

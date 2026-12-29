@@ -160,7 +160,7 @@ def tidy(remark="") -> str:
     import pyautogui as real
     hwnd = cap._find_forms_hwnd()
     if not hwnd:
-        return "The ERP window is closed. " + cap.LOGIN
+        return cap.desktop.no_erp() + " " + cap.LOGIN
     ox, oy = cap._focus_frame(hwnd)[:2]
 
     def read(name, psm=7):

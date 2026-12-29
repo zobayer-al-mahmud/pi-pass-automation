@@ -794,6 +794,9 @@ def _desktop_prepare(job, log, settings, grid=None):
             log.warning("capture", f"Live prepare unavailable ({type(e).__name__}) — no PIs captured")
             return []
 
+    from . import desktop
+    log.info("desktop", desktop.where())
+
     # 1) auto-login (the hardened login resumes if already logged in, so a manual login is fine too),
     #    unless the job/settings opt out.
     if erp_cfg.get("auto_login", True) and not job.get("skip_login"):

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Superadmin · P.I Pass Automation</title>
+<title>{{ 'Super Admin' if boss else 'Admin' }} · P.I Pass Automation</title>
 <script>try{ if(localStorage.theme==="light") document.documentElement.dataset.theme="light"; }catch(_){}</script>
 <style>
   :root { color-scheme:dark; --bg:#0b1220; --panel:#111827; --panel2:#0f172a;
@@ -170,11 +170,14 @@
   details.adv { margin-top:16px; } details.adv summary { cursor:pointer; color:var(--muted); font-size:13px; padding:8px 0; }
   .logout.theme { background:none; border:0; text-align:left; font-weight:400; font-family:inherit; }
   .logout:hover { color:var(--text); }
-  #accRows td { vertical-align:middle; } #accRows .chips { justify-content:flex-end; flex-wrap:nowrap; } #accRows .chips button { white-space:nowrap; }
+  body.viewonly [onclick*="importExcel("],body.viewonly [onclick*="fetchPis("],body.viewonly [onclick*="processSelected("],body.viewonly [onclick*="retryPi("],body.viewonly [onclick*="retrySelected("],body.viewonly [onclick*="rerunExec("],body.viewonly [onclick*="saveChecklist("],body.viewonly [onclick*="saveSuppliers("],body.viewonly [onclick*="saveSettings("],body.viewonly [onclick*="addSupplier("],body.viewonly [onclick*="delSupplier("],body.viewonly [onclick*="switchActions("],body.viewonly [onclick*="openActions("],body.viewonly [onclick*="retryAction("],body.viewonly [onclick*="liftReview("],body.viewonly [onclick*="checkPc("],body.viewonly [onclick*="piFile"],body.viewonly .rsel,body.viewonly .retryAll,body.viewonly .actpick input,body.viewonly #actBar,body.viewonly #pauseBtn,body.viewonly #resumeBtn,body.viewonly [onclick*="selectAllPis"],body.viewonly #loginMode,body.viewonly #loginModeHint,body.viewonly label:has(+ #loginMode),body.viewonly #piTable input { display:none !important; }
+  #pcCard { display:flex; gap:12px; align-items:center; flex-wrap:wrap; } #pcCard .mini { flex:1; min-width:220px; line-height:1.5; } #pairCode { font:700 22px ui-monospace,Consolas,monospace; letter-spacing:.12em; }
+  #accRows td { vertical-align:middle; } #accRows .chips { justify-content:flex-end; flex-wrap:wrap; } #accRows .chips button { white-space:nowrap; }
 </style></head>
-<body>
+<body{% if viewing %} class="viewonly"{% endif %}>
 <aside>
-  <div class="brand">P.I Pass Automation<small>Superadmin panel</small></div>
+  <div class="brand">P.I Pass Automation<small>{{ 'Super Admin' if boss else 'Admin' }} panel</small></div>
+  {% if boss %}<div style="margin:0 0 14px"><label for="wsPick" style="margin-top:0">Workspace</label><select id="wsPick" onchange="switchWorkspace(this.value)"><option value="{{ user }}">My workspace</option>{% if viewing %}<option value="{{ workspace }}" selected>{{ workspace }} (view only)</option>{% endif %}</select></div>{% endif %}
   <nav id="nav">
     <a data-s="dashboard" class="active">Overview</a>
     <a data-s="pis">PI Register &amp; Live</a>
@@ -192,6 +195,8 @@
 </aside>
 <main>
   <div id="pwbanner"></div>
+  {% if viewing %}<div class="banner" role="status">You are looking into the workspace of <b>{{ workspace }}</b>. You can see everything and stop a run, but change nothing else. <button class="link" onclick="switchWorkspace({{ user|tojson|forceescape }})">Back to my workspace</button></div>{% endif %}
+  {% if outdated %}<div class="banner" role="status">The automation PC of this workspace has {{ "an older" }} version of the program. {% if viewing %}{{ workspace }} has to run the setup again there.{% else %}Open <b>Accounts</b>, download the setup file and run it again there; nothing is lost.{% endif %}</div>{% endif %}
 
   <!-- OVERVIEW -->
   <section class="section active" id="dashboard">
@@ -310,6 +315,7 @@
   <!-- PI REGISTER + LIVE DASHBOARD (unified) -->
   <section class="section" id="pis">
     <h2>PI Register &amp; Live Dashboard</h2><div class="lead">Import a PI Register Excel export (or fetch live from the ERP), pick the ones to verify, and process just those — the selection table stays visible while live stats stream below. Both login modes feed the same engine. A PI that was passed in the ERP leaves this list and is not processed again. Checking never changes anything in the ERP; PIs are passed or sent back right after their check while Automatic Pass / Send Back is ON; while it is OFF, only when you confirm the list.</div>
+    <div class="panel" id="pcCard" role="status"><span id="pcTag"></span><span class="mini" id="pcText">Looking at the automation PC…</span><button class="ghost" onclick="checkPc(this)" title="Brings the ERP window to the front and reads its title. Clicks nothing.">Check this PC</button></div>
     <div class="panel">
       <div class="toolbar">
         <button onclick="document.getElementById('piFile').click()">⇪ Import Excel</button>
@@ -460,18 +466,27 @@
 
   <!-- ACCOUNTS -->
   <section class="section" id="account">
-    <h2>Accounts</h2><div class="lead">Who can sign in to this panel. All accounts have the same rights.</div>
-    <div class="panel"><div class="ptitle"><b>Admin accounts</b></div>
-      <div class="scroll"><table><thead><tr><th>Username</th><th>Status</th><th>Created</th><th></th></tr></thead>
+    <h2>Accounts</h2><div class="lead">{% if boss %}The Admin accounts linked to you. Each Admin has a separate workspace on their own PC: PI list, settings, runs, reports, documents and ERP actions. Only you create, approve, reset, disable and delete accounts.{% else %}Your account and your automation PC. Accounts are created and approved by the Super Admin.{% endif %}</div>
+    <div class="panel" id="reqPanel" style="display:none"><div class="ptitle"><b>Requested accounts</b><span class="mini">{% if boss %}Nothing exists until you approve it{% else %}Waiting for the Super Admin{% endif %}</span></div>
+      <div class="scroll"><table><thead><tr><th>Username</th><th>Asked by</th><th>Time</th><th></th></tr></thead><tbody id="reqRows"></tbody></table></div></div>
+    <div class="panel"><div class="ptitle"><b>{% if boss %}All accounts{% else %}Your account{% endif %}</b></div>
+      <div class="scroll"><table><thead><tr><th>Username</th><th>Role</th><th>Status</th><th>Automation PC</th><th>Created</th><th></th></tr></thead>
         <tbody id="accRows"></tbody></table></div>
     </div>
     <div class="row">
-      <form class="panel" style="flex:1;min-width:280px" onsubmit="createAccount();return false"><b>New account</b>
+      {% if boss %}<form class="panel" style="flex:1;min-width:280px" onsubmit="createAccount();return false"><b>New Admin</b>
         <label for="accName">Username</label><input id="accName" autocomplete="off" maxlength="40">
         <label for="accPw">First password</label><input id="accPw" autocomplete="off">
         <div class="mini" style="margin-top:8px">Give this password to the person. They must choose their own when they first sign in.</div>
         <div style="margin-top:16px"><button>Create account</button></div>
+      </form>{% else %}<form class="panel" style="flex:1;min-width:280px" onsubmit="askFor();return false"><b>Ask for another account</b>
+        <label for="askName">Username</label><input id="askName" autocomplete="off" maxlength="40">
+        <div class="mini" style="margin-top:8px">The Super Admin has to approve it before anybody can sign in with it.</div>
+        <div style="margin-top:16px"><button>Send request</button></div>
       </form>
+      <div class="panel" style="flex:1;min-width:280px"><b>Your automation PC</b>
+        <div class="mini" style="margin:8px 0 14px">To use another PC, or to install a newer version, run the setup file there and enter a new code. The program and its data stay on the PC.</div>
+        <div class="toolbar"><a class="link" href="/station/package">⤓ Setup file</a><button class="ghost" onclick="newCode()">New code</button></div><div id="pairCode" role="status"></div></div>{% endif %}
       <form class="panel" style="flex:1;min-width:280px" onsubmit="changePw();return false"><b>Your password</b>
         <label for="pw1">New password</label><input id="pw1" type="password" autocomplete="new-password">
         <label for="pw2">Confirm password</label><input id="pw2" type="password" autocomplete="new-password">
@@ -514,17 +529,23 @@
 
 <script>
 const $ = s => document.querySelector(s);
+const WS={{ workspace|tojson }}, ME={{ user|tojson }}, BOSS={{ boss|tojson }}, VIEWING={{ viewing|tojson }};   // whose data this page shows; sent with every change
 async function api(path, method="GET", body){
-  const o = {method, headers:{}};
+  const o = {method, headers:{"X-Workspace":WS}};
   if(body!==undefined){ o.headers["Content-Type"]="application/json"; o.body=JSON.stringify(body); }
   const r = await fetch(path, o);
   if(r.status===401){ location.href="/login"; return; }
   const ct = r.headers.get("content-type")||"";
   const data = ct.includes("json") ? await r.json() : await r.text();
+  if(data && data.offline) pcGone();
   if(!r.ok) throw new Error((data && data.error) || ("HTTP "+r.status));
   return data;
 }
 function toast(msg){ const t=$("#toast"); t.textContent=msg; t.classList.add("show"); setTimeout(()=>t.classList.remove("show"),2200); }
+
+// The PC of this workspace stopped answering: the start page says what to do and comes back by itself.
+let GONE=0; function pcGone(){ if(!GONE) GONE=setTimeout(async()=>{ GONE=0; try{ const w=await api("/api/workspace"); if(w&&!w.online) location.href="/"; }catch(e){} },15000); }
+async function switchWorkspace(username){ try{ await api("/api/workspace","POST",{username}); }catch(e){ toast(e.message); } location.href="/"; }
 
 // light or dark, remembered in this browser
 function drawTheme(){ $("#themeBtn").textContent=document.documentElement.dataset.theme==="light"?"Dark mode":"Light mode"; }
@@ -541,7 +562,7 @@ document.querySelectorAll("#nav a").forEach(a=>a.onclick=()=>{
   const s=a.dataset.s;
   if(s==="report"){ loadReport(); loadDashboard(); checkReport(); loadHistory(); }
   else if(s==="dashboard") loadDashboard();
-  else if(s==="pis"){ loadPis(); loadLive(); }
+  else if(s==="pis"){ loadPis(); loadLive(); loadPc(); }
   else if(s==="logs") loadLogs();
   else if(s==="account") loadAccounts();
 });
@@ -769,18 +790,27 @@ async function saveSettings(){
 
 // ---- accounts ----
 let ACC=null;
-const ACC_WORDS={created:"Account created","password reset":"Password reset","password changed":"Changed their own password",disabled:"Disabled",enabled:"Enabled",deleted:"Account deleted"};
+const ACC_WORDS={created:"Account created","password reset":"Password reset","password changed":"Changed their own password",disabled:"Disabled",enabled:"Enabled",deleted:"Account deleted",approved:"Account approved",requested:"Account requested","request refused":"Request refused","PC disconnected":"PC disconnected"};
 async function loadAccounts(){ try{ drawAccounts(await api("/api/accounts")); }catch(e){ toast(e.message); } }
 function drawAccounts(d){
-  if(!d) return; ACC=d; const last=d.accounts.filter(a=>a.active).length===1;
-  $("#accRows").innerHTML=d.accounts.map((a,i)=>{ const own=a.username===d.me, only=a.active&&last, b=(k,t,off)=>`<button class="ghost" onclick="askAccount('${k}',${i})"${off?' disabled title="This is the last active account"':""}>${t}</button>`;
-    return `<tr><td><b>${esc(a.username)}</b>${own?' <span class="mini">(you)</span>':""}</td>
+  if(!d) return; ACC=d; const boss=d.role==="super_admin";
+  $("#accRows").innerHTML=d.accounts.map((a,i)=>{ const own=a.username===d.me, top=a.role==="super_admin", b=(k,t)=>`<button class="ghost" onclick="askAccount('${k}',${i})">${t}</button>`;
+    return `<tr><td><b>${esc(a.username)}</b>${own?' <span class="mini">(you)</span>':""}</td><td>${top?"Super Admin":"Admin"}${a.owner?`<div class="mini">linked to ${esc(a.owner)}</div>`:""}</td>
       <td>${a.active?'<span class="tag done">Active</span>':'<span class="tag waiting">Disabled</span>'}${a.must_change?' <span class="tag mismatch">Password not changed yet</span>':""}</td>
+      <td>${a.pc?`${esc(a.pc)} <span class="tag ${a.online?"done":"waiting"}">${a.online?"Connected":"Not connected"}</span>${a.outdated?'<div class="mini">Older program version</div>':""}`:'<span class="mini">None yet</span>'}</td>
       <td class="mini">${a.created?when(a.created)+(a.created_by?" by "+esc(a.created_by):""):""}</td>
-      <td><div class="chips">${own?"":b("reset","Reset password")}${a.active?b("disable","Disable",only):b("enable","Enable")}${b("delete","Delete",only)}</div></td></tr>`; }).join("");
+      <td><div class="chips">${boss&&!top&&a.pc?`<button class="ghost" onclick="viewAccount(${i})">View</button>`:""}${boss&&!own?b("reset","Reset password"):""}${boss&&!top?(a.active?b("disable","Disable"):b("enable","Enable"))+b("delete","Delete"):""}${!top&&a.pc?b("unpair","Disconnect PC"):""}</div></td></tr>`; }).join("");
+  $("#reqPanel").style.display=d.requests.length?"":"none";
+  $("#reqRows").innerHTML=d.requests.map((q,i)=>`<tr><td><b>${esc(q.username)}</b></td><td>${esc(q.by)}</td><td class="mini">${when(q.ts)}</td><td><div class="chips">${boss?`<button class="ghost" onclick="approve(${i})">Approve…</button><button class="ghost" onclick="refuseRequest(${i})">Refuse</button>`:""}</div></td></tr>`).join("");
+  if(BOSS) $("#wsPick").innerHTML=`<option value="${escAttr(d.me)}">My workspace</option>`+d.accounts.filter(a=>a.role!=="super_admin").map(a=>`<option value="${escAttr(a.username)}" ${a.username===WS?"selected":""}>${esc(a.username)} (view only)${a.online?"":" · not connected"}</option>`).join("");
   $("#accLog").innerHTML=d.changes.map(c=>`<tr><td style="white-space:nowrap">${when(c.ts)}</td><td>${esc(c.username)}</td><td>${esc(ACC_WORDS[c.action]||c.action)}</td><td>${esc(c.by)}</td></tr>`).join("")
     ||'<tr><td colspan="4" class="empty">No changes yet</td></tr>';
 }
+function viewAccount(i){ switchWorkspace(ACC.accounts[i].username); }
+function approve(i){ $("#accName").value=ACC.requests[i].username; $("#accPw").focus(); toast("Give the account its first password, then create it"); }
+async function refuseRequest(i){ try{ drawAccounts(await api("/api/accounts/refuse","POST",{username:ACC.requests[i].username})); toast("Request refused"); }catch(e){ toast(e.message); } }
+async function askFor(){ try{ drawAccounts(await api("/api/accounts/request","POST",{username:$("#askName").value.trim()})); $("#askName").value=""; toast("Request sent to the Super Admin"); }catch(e){ toast(e.message); } }
+async function newCode(){ try{ const d=await api("/api/accounts/pair","POST",{}); $("#pairCode").innerHTML=`${esc(d.code.slice(0,5))}-${esc(d.code.slice(5))}<div class="mini" style="letter-spacing:0;font-weight:400">Works once, for ${d.minutes} minutes</div>`; }catch(e){ toast(e.message); } }
 async function createAccount(){
   const username=$("#accName").value.trim();
   try{ drawAccounts(await api("/api/accounts","POST",{username,password:$("#accPw").value}));
@@ -793,7 +823,8 @@ function askAccount(kind,i){
   const say={reset:["Reset the password?","The current password stops working and open sessions of this account end. Give the new password to the person; they must choose their own when they sign in.","Reset password"],
     disable:["Disable this account?","It can no longer sign in and its open sessions end. You can enable it again."+own,"Disable"],
     enable:["Enable this account?","It can sign in again with its password.","Enable"],
-    delete:["Delete this account?","Its open sessions end. This cannot be undone. Runs and ERP actions keep the name of who started them."+own,"Delete"]}[kind];
+    delete:["Delete this account?","Its open sessions end and its PC is disconnected. The data stays on that PC. This cannot be undone.","Delete"],
+    unpair:["Disconnect this PC?","The workspace cannot be opened until a PC is connected again with a new code. A run going on there continues. The data stays on that PC.","Disconnect PC"]}[kind];
   ACC_ASK={kind,username:a.username}; $("#accTitle").textContent=say[0];
   $("#accText").innerHTML=`<b>${esc(a.username)}</b><br>${say[1]}`; $("#accGo").textContent=say[2];
   $("#accGo").className=kind==="delete"||kind==="disable"?"danger":""; $("#accNew").style.display=kind==="reset"?"":"none"; $("#accNewPw").value="";
@@ -802,9 +833,9 @@ function askAccount(kind,i){
 async function confirmAccount(){
   const {kind,username}=ACC_ASK, b=$("#accGo"); b.disabled=true;
   const [path,body,done]={reset:["reset",{username,password:$("#accNewPw").value},"Password reset"],disable:["active",{username,active:false},"Account disabled"],
-    enable:["active",{username,active:true},"Account enabled"],delete:["delete",{username},"Account deleted"]}[kind];
+    enable:["active",{username,active:true},"Account enabled"],delete:["delete",{username},"Account deleted"],unpair:["unpair",{username},"PC disconnected"]}[kind];
   try{ const d=await api("/api/accounts/"+path,"POST",body); $("#accDlg").close();
-    if(username===ACC.me){ location.href="/login"; return; }
+    if(username===ACC.me){ location.href="/"; return; }
     drawAccounts(d); toast(done); }
   catch(e){ toast(e.message); }
   finally{ b.disabled=false; }
@@ -815,6 +846,12 @@ async function changePw(){
     $("#pw1").value=$("#pw2").value=""; toast("Password updated"); loadStatus(); loadAccounts(); }
   catch(e){ toast(e.message); }
 }
+
+// ----- the PC on which this workspace's automation works -----
+function drawPc(d){ if(!d) return; $("#pcTag").innerHTML=d.ready?'<span class="tag done">✓ Ready</span>':'<span class="tag mismatch">! Not ready</span>';
+  $("#pcText").innerHTML=`Automation PC: <b>${esc(d.pc)}</b>. ${d.ready?(d.window?"The ERP shows the PI Register. Runs can start.":"The ERP is open there. Runs use the mouse and keyboard of that PC."):d.say.map(esc).join("<br>")}`; }
+async function loadPc(){ try{ drawPc(await api("/api/pc")); }catch(e){ $("#pcTag").innerHTML=""; $("#pcText").textContent=e.message; } }
+async function checkPc(b){ b.disabled=true; $("#pcText").textContent="Looking at the ERP window…"; try{ drawPc(await api("/api/pc/check","POST",{})); }catch(e){ toast(e.message); loadPc(); } b.disabled=false; }
 
 // ================= PI Register (bulk selection) =================
 let PIS={records:[],only:null,showPassed:false,selected:new Set(),page:1,pageSize:25,sort:{c:null,dir:1}};
@@ -837,7 +874,7 @@ async function importExcel(input){
   $("#piMsg").textContent="Importing "+file.name+"…";
   try{
     const fd=new FormData(); fd.append("file",file);
-    const res=await fetch("/api/pis/import",{method:"POST",body:fd});
+    const res=await fetch("/api/pis/import",{method:"POST",body:fd,headers:{"X-Workspace":WS}});
     const r=await res.json();
     if(!res.ok) throw new Error(r.error||("HTTP "+res.status));
     PIS.records=r.records||[]; PIS.selected=new Set(); PIS.page=1; PIS.showPassed=false;
@@ -1291,8 +1328,8 @@ if($("#loginMode")) $("#loginMode").addEventListener("change",updateLoginHint);
 updateLoginHint();
 
 // init
-loadStatus(); loadDashboard(); loadChecklist(); loadSuppliers(); {% if not production %}loadRegister(); {% endif %}loadSettings();
-setInterval(()=>{ loadStatus().catch(()=>{}); if(!document.hidden&&$("#pis").classList.contains("active")) syncPassed(); },20000);   // the switch may have been changed by somebody else
+loadStatus(); loadDashboard(); loadChecklist(); loadSuppliers(); {% if not production %}loadRegister(); {% endif %}loadSettings(); if(BOSS) loadAccounts();
+setInterval(()=>{ loadStatus().catch(()=>{}); if(!document.hidden&&$("#pis").classList.contains("active")){ syncPassed(); loadPc(); } },20000);   // the switch may have been changed by somebody else
 openActiveWhenReady();  // pick up a run in progress after a reload
 </script>
 </body></html>

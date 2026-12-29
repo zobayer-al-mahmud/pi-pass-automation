@@ -107,7 +107,7 @@ def test_a_password_set_by_somebody_else_must_be_changed_first(admin, how):
     assert c.post("/api/jobs", json={"selected_pis": ["1"]}).status_code == 403
     assert c.post("/api/account/password", json={"new_password": "temp-pw"}).status_code == 400
     assert c.post("/api/account/password", json={"new_password": "my-own-pw"}).status_code == 200
-    assert c.get("/").status_code == 200 and c.get("/api/status").json["must_change_password"] is False
+    assert c.get("/").status_code == 200 and c.get("/api/accounts").json["accounts"][0]["must_change"] is False
     _client("Rina", "temp-pw", 401)
 
 
@@ -128,15 +128,12 @@ def test_bad_names_and_passwords_are_refused(admin, name, password):
     assert _file() == before
 
 
-def test_the_last_active_account_stays(admin):
+def test_the_super_admin_stays(admin):
+    _add(admin)
     for path, body in (("delete", {}), ("active", {"active": False})):
         r = admin.post(f"/api/accounts/{path}", json={"username": "admin", **body})
-        assert r.status_code == 400 and "last active" in r.json["error"]
-    rina = _add(admin)
-    assert rina.post("/api/accounts/active", json={"username": "admin", "active": False}).status_code == 200
-    assert rina.post("/api/accounts/delete", json={"username": "Rina"}).status_code == 400      # admin is disabled
-    assert rina.post("/api/accounts/delete", json={"username": "admin"}).status_code == 200     # a disabled one may go
-    assert [a["username"] for a in rina.get("/api/accounts").json["accounts"]] == ["Rina"]
+        assert r.status_code == 400 and "Super Admin account cannot be" in r.json["error"]
+    _client("admin", "admin")
 
 
 def test_an_unknown_account_is_an_error(admin):
@@ -149,9 +146,9 @@ def test_an_unknown_account_is_an_error(admin):
 @pytest.mark.parametrize("path,body", [("delete", {}), ("active", {"active": False}), ("reset", {"password": "temp-pw"})])
 def test_open_sessions_end(admin, path, body):
     rina = _add(admin)
-    assert rina.get("/api/status").status_code == 200
+    assert rina.get("/api/accounts").status_code == 200
     assert admin.post(f"/api/accounts/{path}", json={"username": "Rina", **body}).status_code == 200
-    assert rina.get("/api/status").status_code == 401 and rina.get("/").status_code == 302
+    assert rina.get("/api/accounts").status_code == 401 and rina.get("/").status_code == 302
     assert admin.get("/api/status").status_code == 200
 
 
@@ -160,26 +157,25 @@ def test_ended_sessions_do_not_come_back(admin):
     admin.post("/api/accounts/active", json={"username": "Rina", "active": False})
     _client("Rina", "rina-own", 401)
     admin.post("/api/accounts/active", json={"username": "Rina", "active": True})
-    assert rina.get("/api/status").status_code == 401
+    assert rina.get("/api/accounts").status_code == 401
     rina = _client("Rina", "rina-own")
     admin.post("/api/accounts/delete", json={"username": "Rina"})
     _add(admin)                                                 # the same name again is another account
-    assert rina.get("/api/status").status_code == 401
+    assert rina.get("/api/accounts").status_code == 401
 
 
 def test_a_new_own_password_ends_the_other_sessions_only(admin):
     here, there = _add(admin), _client("Rina", "rina-own")
     assert here.post("/api/account/password", json={"new_password": "another-pw"}).status_code == 200
-    assert here.get("/api/status").status_code == 200 and there.get("/api/status").status_code == 401
+    assert here.get("/api/accounts").status_code == 200 and there.get("/api/accounts").status_code == 401
 
 
 def test_an_open_live_stream_ends_too(admin, monkeypatch):
-    rina = _add(admin)
     monkeypatch.setattr(server.execlog, "read_meta", lambda i: {"state": "running"})
     monkeypatch.setattr(server.execlog, "read_events", lambda i, since_seq=0: [])
-    stream = rina.get("/api/stream/exec-1").response
+    stream = admin.get("/api/stream/exec-1").response
     assert b"running" in next(stream)
-    admin.post("/api/accounts/active", json={"username": "Rina", "active": False})
+    accounts.change_own_password("admin", "another-pw")
     assert list(stream) == []
 
 
@@ -231,19 +227,16 @@ def test_changes_are_recorded_and_no_password_is_ever_shown(admin):
 
 
 def test_runs_carry_the_name_of_who_started_them(admin, monkeypatch):
-    _add(admin)
-    rina, by = _client("RINA", "rina-own"), []
+    by = []
     monkeypatch.setattr(server.wk, "active_ids", lambda: set())
     monkeypatch.setattr(server, "_refresh_worker", lambda: False)
     monkeypatch.setattr(server, "_kick_worker", lambda *a: "test")
     monkeypatch.setattr(server.cs, "get_settings", lambda: {})
     monkeypatch.setattr(server.wk, "enqueue_job", lambda *a, **k: by.append(k["by"]) or {"job_id": "x"})
-    for c in (rina, admin):
-        assert c.post("/api/jobs", json={"selected_pis": ["1"]}).status_code == 200
-    assert by == ["Rina", "admin"]
-    rina.post("/api/actions/switch", json={"enabled": True})
+    assert admin.post("/api/jobs", json={"selected_pis": ["1"]}).status_code == 200 and by == ["admin"]
+    admin.post("/api/actions/switch", json={"enabled": True})
     with open(server.actions.LOG, encoding="utf-8") as f:
-        assert json.loads(f.read().splitlines()[-1])["by"] == "Rina"
+        assert json.loads(f.read().splitlines()[-1])["by"] == "admin"
 
 
 def test_the_page_offers_the_accounts_and_both_themes(admin):

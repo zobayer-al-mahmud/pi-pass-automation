@@ -13,6 +13,7 @@ def place(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "LOGS", str(tmp_path))
     monkeypatch.setattr(service, "STOP", str(tmp_path / "service.stop"))
     monkeypatch.setattr(service, "CONFIG", str(tmp_path / "service.yaml"))
+    monkeypatch.setattr(service, "MUTEX", "Local\\" + tmp_path.name + str(time.time()))     # the real one may be running here
     return tmp_path
 
 
@@ -91,3 +92,26 @@ def test_windows_is_asked_to_stay_awake_and_released():
     now = lambda: ask(ctypes.c_uint(0x80000000)) & 1                     # answers what was asked before
     assert service.keep_awake() and now() == 1
     assert service.keep_awake() and service.keep_awake(False) and now() == 0
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+def test_one_windows_session_is_never_worked_by_two(place, monkeypatch):
+    """Two folders of two accounts on one PC: there is one mouse and one ERP window."""
+    held = service._screen_is_taken()
+    assert held and service._screen_is_taken() is None
+    monkeypatch.setattr(service, "_children", lambda: pytest.fail("it was started"))
+    assert service.run() == 1 and "already running in this Windows session" in (place / "service.log").read_text(encoding="utf-8")
+    del held
+    again = service._screen_is_taken()
+    assert again
+
+
+def test_the_pc_of_an_admin_gets_a_secret_and_no_ssh(place, monkeypatch):
+    (place / "station.yaml").write_text("server: http://central:8750\naccount: Zed\ntoken: t\nport: 8751\n", encoding="utf-8")
+    monkeypatch.setattr(service.station, "CONFIG", str(place / "station.yaml"))
+    (place / "service.yaml").write_text("server: bot@host-1\n", encoding="utf-8")
+    panel, other = service._children()
+    assert [panel.name, other.name] == ["panel", "station"] and panel.command[-1] == "8751" and "127.0.0.1" in panel.command
+    assert len(panel.env["PIAUTO_STATION_SECRET"]) > 30 and panel.env["PIAUTO_STATION_SECRET"] == other.env["PIAUTO_STATION_SECRET"]
+    assert service._children()[0].env["PIAUTO_STATION_SECRET"] != panel.env["PIAUTO_STATION_SECRET"]        # new at every start
+    assert "t" not in " ".join(other.command).split()                    # the token is on no command line

@@ -172,13 +172,33 @@ only gives it an address: nginx there passes the requests on through an SSH conn
 - When the PC is off, asleep or nobody is signed in, the address shows *The automation PC is offline*. While the service runs, the PC
   does not go to sleep by itself. Keep it plugged in with the lid open: a closed lid still puts it to sleep.
 
-### Admin accounts
+### One workspace per account, on the account's own PC
 
-Under *Accounts* any signed-in admin can create accounts, reset the password of another account, and disable, enable or
-delete accounts. All accounts have the same rights.
+The Super Admin's workspace is on the PC of the central panel. Every Admin has a complete copy of the program on the PC where that person uses
+the ERP, with its own settings, rules, PI list, runs, reports, documents, ERP action log, switch and ERP window. Nothing of it is shared.
+
+- **Setup:** the Admin signs in to the central panel, downloads the setup file, runs `Setup.cmd` on the PC with the ERP and enters the code
+  shown in the panel (once, 30 minutes). It needs no administrator rights and nothing installed; it goes to
+  `%LOCALAPPDATA%\PI Pass Automation\<account>` and starts at Windows sign-in. An update is the same setup again; data and settings stay.
+- **How it works:** `piauto/station.py` on that PC asks the central panel for its user's requests, so no port is opened there. The central
+  panel signs in and decides who may see what (`own_workspace` in `piauto/web/server.py`); only routes named in `CENTRAL` are answered
+  there for an Admin. The panel on the PC answers only its own station, by a secret that is new at every start.
+- **VNC:** install it as the Windows user who is on the screen in VNC. The program works only the desktop of its own Windows session. It
+  says so, and waits, when that session is not on the screen, the desktop is locked, or the ERP is open in another user's session.
+  *Check this PC* on *PI Register & Live* looks at all that. One Windows session is worked by one account at a time.
+- **The Super Admin looks in:** *Workspace* in the menu, view only, except *Stop*. What another PC sends is shown as text only, never run.
+- **Making the setup file:** `python deploy/station/build.py --server http://<server>:8750`, after every change of the program. It writes
+  `dist/PI-Pass-Automation-setup.zip` (never committed); it holds no account, password, employee number or data.
+- The data of an Admin is on the Admin's PC only: back up `%LOCALAPPDATA%\PI Pass Automation` there.
+
+### Accounts and roles
+
+There is one Super Admin, the first account. Only the Super Admin creates, approves, resets, disables and deletes accounts. All others are
+Admins, linked to the Super Admin; they can change their own password and ask for another account, which exists once it is approved. The
+rules are enforced in `piauto/web/accounts.py`, whatever the page shows.
 
 - A new or reset password works once: the person has to choose their own before anything else opens.
-- Usernames are unique, whatever the upper/lower case. The last active account cannot be disabled or deleted.
+- Usernames are unique, whatever the upper/lower case. The Super Admin account cannot be disabled or deleted.
 - Disabling, deleting or resetting an account ends its open sessions at once. A changed own password ends the other
   sessions of that account.
 - Account changes are recorded in `logs/accounts.jsonl` (who, what, when; never a password). Runs and ERP actions record
