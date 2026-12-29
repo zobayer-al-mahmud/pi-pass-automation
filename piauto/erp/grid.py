@@ -110,12 +110,12 @@ EXCEL_BTN_REL = (487, 832)   # "Excel >>" relative to the Forms frame origin (fa
 EXCEL_OFFSET_X = 90          # Excel >> sits ~90px right of the orange Refresh button's centre
 
 
-def _find_excel_button_xy(rect, offset_x: int = EXCEL_OFFSET_X):
+def _find_excel_button_xy(rect, offset_x: int = EXCEL_OFFSET_X, k: float = 1.0):
     """Locate the 'Excel >>' button WITHOUT assuming the window's size/position (so we never move or
     resize the Forms frame — doing so breaks the MDI layout and resets the user's filter). The
     register's bottom toolbar has a distinctive solid-orange 'Refresh' button ~70px wide; we find the
     longest horizontal orange run in the lower part of the frame and place Excel >> a fixed offset to
-    its right. Returns absolute (x, y) or None. Geometry-independent: validated on both the normal
+    its right. ``k``: real pixels for one measured pixel (view.py). Returns absolute (x, y) or None. Geometry-independent: validated on both the normal
     and maximised register layouts."""
     from PIL import ImageGrab
     l, t, r, b = rect
@@ -137,14 +137,14 @@ def _find_excel_button_xy(rect, offset_x: int = EXCEL_OFFSET_X):
                         x += 1
                     else:
                         break
-                if 45 <= (x - x0) <= 120 and (best is None or (x - x0) > best[0]):
+                if 45 * k <= (x - x0) <= 120 * k and (best is None or (x - x0) > best[0]):
                     best = (x - x0, y, x0, x - 1)
             else:
                 x += 1
     if best is None:
         return None
     _, y, x0, x1 = best
-    return ((x0 + x1) // 2 + offset_x, y)
+    return ((x0 + x1) // 2 + round(offset_x * k), y)
 
 # Header-name -> PIRecord field. Matched case-insensitively on the export's header row (the row that
 # contains "PI_ID"); the first occurrence of a duplicated header wins (the sheet repeats a couple).
@@ -255,7 +255,8 @@ def _list_via_export(settings=None, *, export_file: str = None, timeout: float =
     time.sleep(0.8)
     rect = win32gui.GetWindowRect(hwnd)
     ox, oy = rect[0], rect[1]
-    excel_xy = _find_excel_button_xy(rect, offset_x)
+    from . import view
+    excel_xy = _find_excel_button_xy(rect, offset_x, view.factor())
     if excel_xy is None:
         raise RuntimeError("Could not locate the 'Excel >>' button on the register (orange Refresh "
                            "anchor not found) — is the PI Register the active screen?")

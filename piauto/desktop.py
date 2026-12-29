@@ -10,9 +10,10 @@ from __future__ import annotations
 import os
 import platform
 
-# Every position in the ERP was measured on such a screen (capture.py, approve.py). Windows draws the ERP larger or
-# smaller with the display scaling, so with another one the bot would read and click beside the right places.
-SCREEN, SCALE = (1920, 1080), 125
+# Every position in the ERP was measured with a display scaling of 125% (capture.py, approve.py). erp/view.py converts
+# them for the other ones named here; with a scaling that was never tried the bot clicks nothing.
+MEASURED, SCALES = 125, (100, 125)
+NEEDED = (1600, 980)                      # measured: the ERP window is 1280 x 920 and is put at 320, 60 (capture.FRAME)
 
 
 def pc() -> str:
@@ -64,9 +65,9 @@ def scaling() -> int:
 
 def wrong_scaling() -> str:
     now = scaling()
-    return "" if now in (0, SCALE) else (
-        f"The display scaling of {pc()} is {now}%, but the automation needs {SCALE}%: the ERP is drawn in another size and cannot be read "
-        f"or clicked safely. On {pc()} open Settings > System > Display, set Scale to {SCALE}%, then close the ERP and open it again.")
+    return "" if now in (0, *SCALES) else (
+        f"The display scaling of {pc()} is {now}%, but the automation knows only {' and '.join(f'{s}%' for s in SCALES)}: the ERP is drawn in another "
+        f"size and cannot be read or clicked safely. On {pc()} open Settings > System > Display and set Scale to 100%.")
 
 
 def trouble() -> str:
@@ -122,9 +123,9 @@ def report() -> dict:
         out["erp"] = bool(cap._find_forms_hwnd())
         w, h = out["screen"] = list(screen())
         out["scaling"] = scaling()
-        if (w, h) != SCREEN:
-            out["say"].append(f"The main screen of {pc()} has {w} x {h} pixels. The automation was measured for {SCREEN[0]} x {SCREEN[1]}. "
-                              "Set that resolution under Settings > System > Display.")
+        least = [round(v * (out["scaling"] or MEASURED) / MEASURED) for v in NEEDED]
+        if w < least[0] or h < least[1]:
+            out["say"].append(f"The main screen of {pc()} has {w} x {h} pixels. The automation needs at least {least[0]} x {least[1]}.")
         if not ocr.available():
             out["say"].append("Text recognition (Tesseract) is not installed there, so the ERP screen cannot be read.")
     except Exception:  # noqa: BLE001 - not on Windows
@@ -153,6 +154,6 @@ def look() -> dict:
                           f"{cap.FRAME['w']} x {cap.FRAME['h']} pixels). Close the ERP, open it again and check once more.")
     elif shows != "register":
         out["say"].append("The PI Register was not recognised in the ERP window. Open it with the submitted list. If it is open, close the "
-                          "ERP and open it again, so that it takes over the display scaling, and check once more.")
+                          "ERP and open it again, and check once more.")
     out["ready"] = not out["say"]
     return out

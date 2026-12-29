@@ -30,7 +30,7 @@ def _refuse(name):
 @pytest.fixture(autouse=True)
 def no_real_erp(monkeypatch, tmp_path_factory):
     from piauto import actions, desktop
-    monkeypatch.setattr(desktop, "scaling", lambda: desktop.SCALE)       # whatever screen the tests run on
+    monkeypatch.setattr(desktop, "scaling", lambda: desktop.MEASURED)       # whatever screen the tests run on
     from piauto.erp import approve, capture
     from piauto.web import accounts
     d = tmp_path_factory.mktemp("switch")

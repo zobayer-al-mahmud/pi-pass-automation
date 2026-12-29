@@ -134,14 +134,14 @@ def find_window(picture):
 
 def _shift(ox, oy):
     """``find_window`` on the screen as it is now."""
-    import pyautogui
+    pyautogui = cap.view.mouse()
     return find_window(pyautogui.screenshot().crop(
         (ox, oy, ox + cap.FRAME["w"], oy + cap.FRAME["h"])))
 
 
 def _picture(ox, oy):
     """What the empty part of the list looks like."""
-    import pyautogui
+    pyautogui = cap.view.mouse()
     x0, y0, x1, y1 = CALM
     return pyautogui.screenshot().convert("L").crop((ox + x0, oy + y0, ox + x1, oy + y1))
 
@@ -157,7 +157,7 @@ def tidy(remark="") -> str:
     """After an action that did not work out: '' when the PI Register is free for the next step, else what is
     in the way. An approval window left open is closed with Cancel, which saves nothing; never one with
     another remark than ours in it."""
-    import pyautogui as real
+    real = cap.view.mouse()
     hwnd = cap._find_forms_hwnd()
     if not hwnd:
         return cap.desktop.no_erp() + " " + cap.LOGIN
@@ -192,7 +192,7 @@ def act(action, pi_number, amount, remark="", *, settings=None, note=None, savin
     if not remark.isascii() or "\n" in remark:
         raise Refused("The remark has characters that cannot be typed")
 
-    import pyautogui as real
+    real = cap.view.mouse()
     real.FAILSAFE = False
     hands = control.Hands(real, time)
     cfg = ((settings or {}).get("erp", {}) or {}).get("approve", {}) or {}

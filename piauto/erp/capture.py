@@ -20,6 +20,7 @@ import os
 import re
 
 from .. import capmanifest, control, desktop
+from . import view
 from ..control import clock as time          # every wait can be paused or stopped
 
 
@@ -420,18 +421,16 @@ TITLE_BOX = (26, 36, 470, 58)
 def _screen(ox, oy):
     """Which ERP screen is showing: 'register', 'entry', 'docstore', 'home', None (none of these, e.g.
     the Log On screen, or the ERP is covered), or 'unknown' when text recognition is not installed."""
-    import pyautogui
     try:
         import pytesseract
-        from PIL import Image, ImageOps
+        from PIL import ImageOps
         from ..extract import ocr
         if not ocr.available():
             return "unknown"
     except ImportError:
         return "unknown"
     x0, y0, x1, y1 = TITLE_BOX
-    im = pyautogui.screenshot().convert("L").crop((ox + x0, oy + y0, ox + x1, oy + y1))
-    im = ImageOps.invert(im.resize((im.width * 3, im.height * 3), Image.LANCZOS))
+    im = ImageOps.invert(view.enlarged((ox + x0, oy + y0, ox + x1, oy + y1), 3))
     return _screen_name(pytesseract.image_to_string(im, config="--psm 7"))
 
 
@@ -443,19 +442,16 @@ FILES_BOX = (62, 636, 262, 666)
 
 def _read_box(ox, oy, box, psm=7):
     """The text printed in one small area of the ERP window, or None without text recognition."""
-    import pyautogui
     try:
         import pytesseract
-        from PIL import Image
         from ..extract import ocr
         if not ocr.available():
             return None
     except ImportError:
         return None
     x0, y0, x1, y1 = box
-    im = pyautogui.screenshot().convert("L").crop((ox + x0, oy + y0, ox + x1, oy + y1))
-    im = im.resize((im.width * 4, im.height * 4), Image.LANCZOS)
-    return pytesseract.image_to_string(im, config=f"--psm {psm}").strip()
+    im = view.enlarged((ox + x0, oy + y0, ox + x1, oy + y1), 4)
+    return view.as_printed(pytesseract.image_to_string(im, config=f"--psm {psm}").strip())
 
 
 def _selected_pi(ox, oy):
@@ -492,7 +488,7 @@ def session_trouble() -> str:
     hwnd = _find_forms_hwnd()
     if not hwnd:
         return desktop.no_erp()
-    import pyautogui
+    pyautogui = view.mouse()
     try:
         import pytesseract
         import win32gui
@@ -500,7 +496,7 @@ def session_trouble() -> str:
         from ..extract import ocr
         if not ocr.available():
             return ""
-        x0, y0, x1, y1 = win32gui.GetWindowRect(hwnd)
+        x0, y0, x1, y1 = view.rect(hwnd)
     except Exception:  # noqa: BLE001 - it cannot be seen, which is not proof of a lost session
         return ""
     im = pyautogui.screenshot().convert("L").crop((max(x0, 0), max(y0, 0), x1, y1))
@@ -620,7 +616,7 @@ def _where(hwnd):
     """The top left corner of the ERP window as it is now, or None when it is gone."""
     import win32gui
     try:
-        return tuple(win32gui.GetWindowRect(hwnd)[:2]) if win32gui.IsWindow(hwnd) else None
+        return tuple(view.rect(hwnd)[:2]) if win32gui.IsWindow(hwnd) else None
     except Exception:  # noqa: BLE001 - an invalid window
         return None
 
@@ -630,7 +626,7 @@ def _focus_frame(hwnd):
     import win32con
     win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
     try:
-        win32gui.MoveWindow(hwnd, FRAME["x"], FRAME["y"], FRAME["w"], FRAME["h"], True)
+        view.move(hwnd, FRAME["x"], FRAME["y"], FRAME["w"], FRAME["h"])
     except Exception:
         pass
     try:
@@ -638,7 +634,7 @@ def _focus_frame(hwnd):
     except Exception:
         pass
     time.sleep(1.0)
-    return win32gui.GetWindowRect(hwnd)
+    return view.rect(hwnd)
 
 
 def open_submitted_register(*, settings=None, status_cb=None, shots_dir=None,
@@ -665,7 +661,7 @@ def open_submitted_register(*, settings=None, status_cb=None, shots_dir=None,
     an uncalibrated click on the live client could land on the wrong control. Returns a status
     dict {"ok": bool, "message": str, "shot": path} and writes screenshots for verification.
     """
-    import pyautogui
+    pyautogui = view.mouse()
     pyautogui.FAILSAFE = False
     pyautogui = control.Hands(pyautogui, time)
     cb = status_cb or _noop
@@ -764,7 +760,7 @@ def capture_submitted(save_dir, *, max_pis=10, settings=None, status_cb=None,
     logged but does not corrupt or discard anything. Requires the PI Register (GR_1317) to be the
     active Forms screen with the submitted list shown.
     """
-    import pyautogui
+    pyautogui = view.mouse()
     pyautogui.FAILSAFE = False
     pyautogui = control.Hands(pyautogui, time)
     cb = status_cb or _noop
@@ -812,8 +808,7 @@ def capture_submitted(save_dir, *, max_pis=10, settings=None, status_cb=None,
     def follow():
         """Somebody moved the ERP window: put it back where the clicks go."""
         try:
-            import win32gui
-            moved = tuple(win32gui.GetWindowRect(hwnd)[:2]) != (ox, oy)
+            moved = tuple(view.rect(hwnd)[:2]) != (ox, oy)
         except Exception:  # noqa: BLE001
             return
         if moved:
@@ -1074,9 +1069,9 @@ def capture_submitted(save_dir, *, max_pis=10, settings=None, status_cb=None,
                 # Leftover text in the name field mangles the path and the ERP then reports "Error
                 # transfering local file", so the field is emptied first.
                 on("dialog")
-                pyautogui.fill(*ab["java_save_name"], os.path.abspath(tmp_att), wipe=60, interval=0.02)
+                pyautogui.fill(*view.in_dialog(_save_dialog_hwnd(), ab["java_save_name"]), os.path.abspath(tmp_att), wipe=60, interval=0.02)
                 asked = time.wall()
-                pyautogui.click(*ab["java_save_ok"])
+                pyautogui.click(*view.in_dialog(_save_dialog_hwnd(), ab["java_save_ok"]))
                 on("dialog", "docstore")
                 _wait_for_file(tmp_att, asked, float(qpause.get("download_timeout", 30.0)))
             else:
