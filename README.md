@@ -169,7 +169,8 @@ only gives it an address: nginx there passes the requests on through an SSH conn
   on that port and opens it for private networks, and for one more address if users come through a router; the other applications on the server are not touched.
   `sudo bash uninstall.sh [port]` takes it away again. The panel is then at `http://<server>:8750`.
 - The address is plain HTTP: passwords and documents cross the LAN unencrypted.
-- When the PC is off or nobody is signed in, the address shows *The automation PC is offline*.
+- When the PC is off, asleep or nobody is signed in, the address shows *The automation PC is offline*. While the service runs, the PC
+  does not go to sleep by itself. Keep it plugged in with the lid open: a closed lid still puts it to sleep.
 
 ### Admin accounts
 

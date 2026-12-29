@@ -5,7 +5,8 @@
 
 It starts the panel in production mode, for this PC only, and an SSH connection through which the server
 passes the users' requests on. Whatever ends is started again. It needs a signed-in, unlocked Windows desktop,
-because the ERP is worked with the mouse and keyboard. The connection is described in config/service.yaml (see
+because the ERP is worked with the mouse and keyboard. While it runs, Windows does not go to sleep by itself:
+the other users' requests are no mouse or keyboard input, and a sleeping PC is offline for all of them. The connection is described in config/service.yaml (see
 config/service.example.yaml); without that file only the panel on this PC runs. Record: logs/service.log.
 """
 from __future__ import annotations
@@ -53,6 +54,16 @@ def answers(port: int = PORT) -> bool:
             return b"piauto" in r.read(200)
     except (OSError, ValueError):
         return False
+
+
+def keep_awake(on: bool = True) -> bool:
+    """Ask Windows not to sleep for lack of input, as long as the calling thread lives. No setting is changed; the
+    screen may still go dark. A closed lid, the power button and an empty battery are stronger."""
+    if os.name != "nt":
+        return False
+    import ctypes
+    continuous, system_required = 0x80000000, 0x00000001
+    return bool(ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(continuous | (system_required if on else 0))))
 
 
 class Child:
@@ -144,6 +155,8 @@ def run() -> int:
         if os.path.exists(path) and os.path.getsize(path) > 5_000_000:
             os.replace(path, path + ".1")
     log.info("service started")
+    if not keep_awake():
+        log.warning("Windows was not asked to stay awake: the panel is offline whenever this PC sleeps")
     silent, checked = 0, time.monotonic()
     try:
         while not os.path.exists(STOP):
@@ -159,6 +172,7 @@ def run() -> int:
                     silent = 0
             time.sleep(1)
     finally:
+        keep_awake(False)
         for c in children:
             c.end()
         log.info("service stopped")

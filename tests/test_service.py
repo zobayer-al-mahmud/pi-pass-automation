@@ -66,7 +66,8 @@ def test_it_runs_once_restarts_a_silent_panel_and_stops_when_told(place, monkeyp
     monkeypatch.setattr(service, "answers", lambda port=0: False)
     monkeypatch.setattr(service, "CHECK_SECONDS", 0.2)
     monkeypatch.setattr(service, "FAILS", 2)
-    codes = []
+    codes, awake = [], []
+    monkeypatch.setattr(service, "keep_awake", lambda on=True: awake.append(on) or True)
     t = threading.Thread(target=lambda: codes.append(service.run()))
     t.start()
     try:
@@ -78,5 +79,15 @@ def test_it_runs_once_restarts_a_silent_panel_and_stops_when_told(place, monkeyp
         assert service.stop() == 0
         t.join(20)
     assert codes == [0] and kids[0].p.poll() is not None
+    assert awake == [True, False]                                      # no sleep while it runs, and only then
     assert "does not answer" in (place / "service.log").read_text(encoding="utf-8")
     assert service.stop() == 0                                         # not running: nothing to do
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+def test_windows_is_asked_to_stay_awake_and_released():
+    import ctypes
+    ask = ctypes.windll.kernel32.SetThreadExecutionState
+    now = lambda: ask(ctypes.c_uint(0x80000000)) & 1                     # answers what was asked before
+    assert service.keep_awake() and now() == 1
+    assert service.keep_awake() and service.keep_awake(False) and now() == 0
