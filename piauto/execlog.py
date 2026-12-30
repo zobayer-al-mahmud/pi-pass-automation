@@ -628,9 +628,22 @@ def force_state(exec_id: str, state: str = "stopped", message: str = "",
         pass
 
 
+def read_patiently(path: str, load, seconds: float = 1.0):
+    """``load(file)`` of a file that another program replaces now and then. Windows refuses to open it in that moment,
+    which says nothing about what is in it: it is asked again. A file that is not there is not waited for."""
+    end = time.monotonic() + seconds
+    while True:
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                return load(f)
+        except PermissionError:
+            if time.monotonic() >= end:
+                raise
+            time.sleep(0.01)
+
+
 def read_meta(exec_id: str, root: str = EXEC_ROOT) -> dict:
-    with open(os.path.join(_exec_dir(exec_id, root), "meta.json"), "r", encoding="utf-8") as f:
-        return json.load(f)
+    return read_patiently(os.path.join(_exec_dir(exec_id, root), "meta.json"), json.load)
 
 
 def read_events(exec_id: str, since_seq: int = 0, limit: int = None,
@@ -687,8 +700,7 @@ def list_executions(root: str = EXEC_ROOT, limit: int = 200) -> list:
             meta_p = os.path.join(root, d, "meta.json")
             if d not in latest and os.path.exists(meta_p):
                 try:
-                    with open(meta_p, "r", encoding="utf-8") as f:
-                        m = json.load(f)
+                    m = read_patiently(meta_p, json.load)
                     c = m.get("counts", {})
                     latest[d] = {"exec_id": d, "title": m.get("title", d), "mode": m.get("mode"),
                                  "submitted_by": m.get("submitted_by", ""), "state": m.get("state"),

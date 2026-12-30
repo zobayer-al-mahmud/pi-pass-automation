@@ -6,6 +6,9 @@ erp:
   company: COMPANY NAME
   url: http://ERP-HOST:8888/forms/frmservlet?config=ananta
   browser_path: ''
+  # The ERP user this workspace works as, as printed at the top right of the ERP. A run works only while this user is
+  # signed in. Empty: the user who is signed in when the run starts.
+  user: ''
   users:
   - ''
   - ''

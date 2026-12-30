@@ -9,6 +9,8 @@ import os
 
 import yaml
 
+from .. import execlog
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CONFIG_DIR = os.path.join(ROOT, "config")
 
@@ -34,8 +36,7 @@ def abspath(rel: str) -> str:
 
 # --- generic yaml/json io ----------------------------------------------------
 def read_yaml(path: str) -> dict:
-    with open(path, "r", encoding="utf-8") as f:
-        return yaml.safe_load(f) or {}
+    return execlog.read_patiently(path, yaml.safe_load) or {}
 
 
 def write_yaml(path: str, data: dict, header: str = "") -> None:

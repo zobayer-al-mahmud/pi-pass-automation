@@ -50,9 +50,13 @@ def checked(tmp_path_factory):
         encoding="utf-8")
     job = {"job_id": "job-exc", "mode": "manual", "by": "test", "selected_pis": ["pi1"],
            "simulate": True, "skip_login": True, "title": "exception pair"}
-    exec_id = worker.execute_job(job, settings={"run": {"erp_driver": "simulate"}},
-                                 cap_dir=str(cap), exec_root=str(ex),
-                                 report_path=str(d / "report.html"), runlog_path=str(d / "run.jsonl"))
+    with pytest.MonkeyPatch.context() as m:                  # nothing in the shared folder: other tests run at the same time
+        for name, sub in (("JOBS_DIR", ""), ("QUEUE_DIR", "queue"), ("DONE_DIR", "done"), ("RUNNING", "running.json"),
+                          ("CONTROL", "control.json"), ("WORKER", "worker.json")):
+            m.setattr(worker, name, str(d / "jobs" / sub) if sub else str(d / "jobs"))
+        exec_id = worker.execute_job(job, settings={"run": {"erp_driver": "simulate"}},
+                                     cap_dir=str(cap), exec_root=str(ex),
+                                     report_path=str(d / "report.html"), runlog_path=str(d / "run.jsonl"))
     return execlog.read_meta(exec_id, str(ex)), exec_id, str(cap)
 
 

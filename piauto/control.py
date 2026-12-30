@@ -39,6 +39,7 @@ class Gate:
         self.busy_with = ""             # set while a pause must wait, e.g. a password is being typed
         self._why, self._shown, self._told, self._seen = "", False, False, 0
         self._verify, self._verifying = None, False     # what must be true before the run may go on
+        self._kind = ""                 # "erp_login": the panel asks for the login in a window of its own
         self._lock, self._done = threading.RLock(), threading.Event()
         self._owner = threading.current_thread()
         self._watcher = threading.Thread(target=self._watch, daemon=True)
@@ -68,12 +69,16 @@ class Gate:
         """Read the command and keep the run's visible state in line with it."""
         with self._lock:
             cmd = (self.read() or {}).get("command")
+            # Only Resume ends a pause. A command file that cannot be read for a moment (Windows, while it is being
+            # replaced) says nothing, and a Resume from before the pause was even shown has not been verified.
+            if (cmd is None and (self._shown or self._verify)) or (cmd == "resume" and self._verify and not self._shown):
+                cmd = "pause"
             if cmd == "resume" and self._verify and self._shown:
                 if self._verifying or threading.current_thread() is not self._owner:
                     return "pause"                          # the run itself looks at the ERP first
                 self._verifying = True
                 try:
-                    self.log.info("control", "Resume pressed: checking the ERP session")
+                    self._say("info", "Resume pressed: checking the ERP session", "resume_requested")
                     why = self._verify()
                 finally:
                     self._verifying = False
@@ -84,9 +89,9 @@ class Gate:
                     self.ask_pause()
                     self._why = self.log.meta["pause_note"] = why
                     self.log.set_state("paused")
-                    self.log.warning("control", "Not resumed: " + why)
+                    self._say("warning", "Not resumed: " + why, "resume_refused")
                     return "pause"
-                self.log.info("control", "The ERP session is verified")
+                self._say("info", "The ERP session is verified", "session_verified")
             if cmd == "pause" and self.busy_with:
                 if not self._told:
                     self._told = True
@@ -96,18 +101,24 @@ class Gate:
                 self._shown = True
                 why = self._why or "Paused by user"
                 self.log.meta["pause_note"] = self._why
+                self.log.meta["pause_kind"] = self._kind
                 self.log.set_state("paused")
-                self.log.warning("control", why)
-            elif cmd == "resume" or (cmd is None and self._shown):
+                self._say("warning", why, "session_lost" if self._kind else "paused")
+            elif cmd == "resume":
                 self.clear()
                 if self._shown:
-                    self._shown, self._why, self._verify = False, "", None
+                    self._shown, self._why, self._verify, self._kind = False, "", None, ""
                     self.log.meta.pop("pause_note", None)
+                    self.log.meta.pop("pause_kind", None)
                     self.pauses += 1
                     self.log.set_state("running")
-                    self.log.info("control", "Resumed by user")
+                    self._say("info", "Resumed by user", "resumed")
                 return None
             return cmd
+
+    def _say(self, level, message, event):
+        """On record with the kind of event and the ERP user the run belongs to, so that it can be found again."""
+        getattr(self.log, level)("control", message, detail={"event": event, "erp_user": self.log.meta.get("erp_user") or ""})
 
     def check(self):
         """Return at once, wait while paused, or raise ``Stopped``."""
@@ -142,13 +153,13 @@ def on_resume(fn):
         _active.on_resume = fn
 
 
-def hold(why: str, verify=None) -> bool:
+def hold(why: str, verify=None, kind: str = "") -> bool:
     """Pause the run ourselves and tell the user why. False when no job is running. ``verify`` is asked
     when Resume is pressed: it returns '' when the run may go on, else why it stays paused."""
     if not _active:
         return False
     _active.on_resume, _active.busy_with = None, ""
-    _active._why, _active._verify = why, verify
+    _active._why, _active._verify, _active._kind = why, verify, kind
     _active.ask_pause()
     _active.check()
     return True

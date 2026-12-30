@@ -505,6 +505,58 @@ def session_trouble() -> str:
     return lost_session(pytesseract.image_to_string(im.resize((im.width * 2, im.height * 2), Image.LANCZOS), config="--psm 11"))
 
 
+# "User: NAME" at the top right of every ERP form, relative to the frame. The home screen has none.
+USER_BOX = (1040, 34, 1240, 60)
+_USER = re.compile(r"\bUser\W{0,3}\s*([A-Z][A-Z0-9_.$#-]{1,29})$")
+_owner = ""                             # the ERP user the run in progress belongs to
+
+
+def user_in(pictures) -> str:
+    """The ERP user name on pictures of that strip in different sizes. '' unless all of them say the same: a name that
+    is not certain is no name."""
+    import pytesseract
+    from PIL import ImageOps
+    names = set()
+    for im in pictures:
+        im = ImageOps.expand(ImageOps.autocontrast(ImageOps.invert(im)), 20, 255)
+        m = _USER.search(pytesseract.image_to_string(im, config="--psm 7").strip())
+        names.add(m.group(1) if m else "")
+    return names.pop() if len(names) == 1 else ""
+
+
+def erp_user() -> str:
+    """Who is signed in to the ERP, as its window says it; '' when that cannot be read. Reads only."""
+    hwnd = _find_forms_hwnd()
+    at = _where(hwnd) if hwnd else None
+    try:
+        from ..extract import ocr
+        if not at or not ocr.available():
+            return ""
+        x0, y0, x1, y1 = USER_BOX
+        box = (at[0] + x0, at[1] + y0, at[0] + x1, at[1] + y1)
+        return user_in([view.enlarged(box, 4), view.enlarged(box, 3)])
+    except Exception:  # noqa: BLE001 - it cannot be read
+        return ""
+
+
+def belongs_to(user: str) -> None:
+    """The run in progress belongs to this ERP user; '' ends that."""
+    global _owner
+    _owner = (user or "").strip().upper()
+
+
+def wrong_user() -> str:
+    """'' while the ERP is signed in as the user this run belongs to, else what is wrong. Never signs anybody in or out."""
+    if not _owner:
+        return ""
+    now = erp_user()
+    if now == _owner:
+        return ""
+    if not now:
+        return f"It cannot be read who is signed in to the ERP. This run belongs to the ERP user {_owner}."
+    return f"The ERP is signed in as {now}, but this run belongs to {_owner}. Sign out there and sign in as {_owner}."
+
+
 def session_ready() -> str:
     """'' when the ERP is signed in and shows the PI Register, else what is still missing. Asked when the
     user presses Resume after a lost session."""
@@ -521,7 +573,8 @@ def session_ready() -> str:
         return trouble + " " + LOGIN
     seen = _screen(ox, oy)
     if seen in ("register", "unknown"):
-        return ""
+        wrong = wrong_user()
+        return wrong and wrong + " Open the PI Register with nothing covering it, then press Resume."
     if seen in ("home", "entry", "docstore"):
         return "The ERP is signed in, but the PI Register is not open. Open it with the submitted list, then press Resume."
     return "The PI Register cannot be seen. Open it with the submitted list and nothing covering it, then press Resume."
@@ -529,7 +582,7 @@ def session_ready() -> str:
 
 def wait_for_login(trouble: str) -> bool:
     """Pause the whole run until the user has signed in and the PI Register is verified. False when no job runs."""
-    return control.hold(f"{trouble} {LOGIN}", verify=session_ready)
+    return control.hold(f"{trouble} {LOGIN}", verify=session_ready, kind="erp_login")
 
 
 class _Watch:
@@ -936,15 +989,18 @@ def capture_submitted(save_dir, *, max_pis=10, settings=None, status_cb=None,
         if hwnd:
             _minimize_safari()
             ox, oy = _focus_frame(hwnd)[:2]
+            trouble = ""
             if to_register():
-                break
-            trouble = session_trouble()
+                trouble = wrong_user()
+                if not trouble:
+                    break
+            trouble = trouble or session_trouble()
             why = trouble + " " + LOGIN if trouble else (
                 "The ERP is not on the PI Register. Open the PI Register with the submitted list and nothing covering it, "
                 "then press Resume.")
         else:
             why = (desktop.trouble() or desktop.no_erp()) + " " + LOGIN
-        if not control.hold(why, verify=session_ready):
+        if not control.hold(why, verify=session_ready, kind="erp_login"):
             cb(stage="capture", ok=False, message="The ERP is not on the PI Register" if hwnd else
                "ERP Forms window not found — is it logged in?")
             return []

@@ -120,8 +120,7 @@ def _pid_alive(pid) -> bool:
 
 def _read_json(path, default=None):
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
+        return execlog.read_patiently(path, json.load)
     except (OSError, ValueError):
         return default
 
@@ -454,6 +453,8 @@ def execute_job(job: dict, *, settings: dict = None, cap_dir: str = None,
                     log.set_total(len(plan))
                     log.begin_pis([{"id": p["id"], "pi_number": p["pi_number"]} for p in plan])
                     log.info("fetch", f"{len(plan)} PI(s) selected for processing")
+                    if plan:
+                        _bind_user(log, settings)
                     from . import actions
                     from .erpactions import ErpActions
                     acts = ErpActions(log, job, settings, gate, exec_root=exec_root, cap_dir=cap_dir,
@@ -587,6 +588,7 @@ def _execute_retry(job, settings, cap_dir, exec_root, cfg) -> str:
                 from .erpactions import ErpActions
                 acts = ErpActions(log, job, settings, gate, exec_root=exec_root, cap_dir=cap_dir,
                                   active_jobs=active_job_ids)
+                _bind_user(log, settings)
                 _process_pi_live(_retry_target(row, settings), settings, cap_dir, cfg, log)
                 acts.after_check(index)
                 acts.retry_failed()
@@ -637,6 +639,8 @@ def _execute_actions(job, settings, exec_root, cap_dir=None, approve=None) -> st
         with _gate(log) as gate:
             acts = ErpActions(log, job, settings, gate, exec_root=exec_root, cap_dir=cap_dir,
                               active_jobs=active_job_ids, approve=approve)
+            if todo:
+                _bind_user(log, settings)
             while todo:
                 item = todo[0]
                 acts.place = {"n": of - len(todo) + 1, "of": of}
@@ -778,6 +782,27 @@ def _mk_cb(log, pi: str = None, failures: list = None):
         (log.success if k.get("ok") else log.warning)(k.get("stage", "capture"), k.get("message", ""),
                                                       pi=pi)
     return _cb
+
+
+def _bind_user(log, settings) -> None:
+    """The run belongs to the ERP user who is signed in when it starts, and to nobody else until it ends, also for a
+    retry or a confirmed action later. An ERP user named in the settings has to be that one. While nobody can be
+    verified the run waits; nobody is signed in or out."""
+    from .erp import capture as cap
+    want = str((((settings or {}).get("erp") or {}).get("user")) or log.meta.get("erp_user") or "").strip().upper()
+    cap.belongs_to(want)
+    log.meta["erp_user"] = want
+    while True:
+        why = cap.session_ready()
+        name = "" if why else cap.erp_user()
+        if name and name == (want or name):
+            break
+        why = why or cap.wrong_user() or "It cannot be read who is signed in to the ERP. Open the PI Register with nothing covering it, then press Resume."
+        if not control.hold(why, verify=cap.session_ready, kind="erp_login"):
+            raise RuntimeError(why)
+    cap.belongs_to(name)
+    log.meta["erp_user"] = name
+    log.success("login", f"ERP user verified: {name}", detail={"event": "session_verified", "erp_user": name})
 
 
 def _desktop_prepare(job, log, settings, grid=None):
@@ -1187,6 +1212,7 @@ def process_one(settings=None) -> str:
         finally:
             try:
                 from .erp import capture
+                capture.belongs_to("")
                 capture.give_back()                  # the ERP window as the user had it
             except Exception:  # noqa: BLE001 - only a convenience
                 pass

@@ -48,8 +48,7 @@ _lock = threading.Lock()
 def enabled() -> bool:
     """ON only when the file says so in plain terms; missing or unreadable means OFF."""
     try:
-        with open(CONFIG, encoding="utf-8") as f:
-            return (yaml.safe_load(f) or {}).get("enabled") is True
+        return (execlog.read_patiently(CONFIG, yaml.safe_load) or {}).get("enabled") is True
     except (OSError, ValueError, AttributeError, yaml.YAMLError):
         return False
 

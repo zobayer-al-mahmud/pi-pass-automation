@@ -50,5 +50,7 @@ def no_real_erp(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(capture, "_find_forms_hwnd", lambda *a: None)
     monkeypatch.setattr(capture, "session_trouble", lambda: "")
     monkeypatch.setattr(capture, "session_ready", lambda: "")
+    monkeypatch.setattr(capture, "erp_user", lambda: "TESTER")
+    monkeypatch.setattr(capture, "_owner", "")
     monkeypatch.setattr(capture, "_where", lambda hwnd: (320, 60))
     yield

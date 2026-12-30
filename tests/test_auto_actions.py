@@ -216,7 +216,7 @@ def test_a_capture_cut_off_by_a_logout_is_started_again_and_not_called_failed(bo
 
 def test_stop_works_while_waiting_for_the_login(bot, monkeypatch):
     actions.set_enabled(True)
-    bot.erp.trouble = "The ERP window is closed."
+    bot.before = lambda pi: setattr(bot.erp, "trouble", "The ERP window is closed.")
     real = worker.send_control
     monkeypatch.setattr(worker, "send_control", lambda c: real("stop" if c == "resume" else c))
     m = bot.run(GOOD, BAD)

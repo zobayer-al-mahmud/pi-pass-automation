@@ -458,6 +458,7 @@
       </div>
       <label>Bot user names (3 passes — passwords set via env vars on the ERP host)</label>
       <div class="row">
+        <div style="grid-column:1/-1"><label for="s_user">ERP user of this workspace</label><input id="s_user" placeholder="as shown at the top right of the ERP, e.g. ZERIN" autocomplete="off"><div class="mini">Runs, Pass and Send Back only work while this user is signed in to the ERP. Empty: the user who is signed in when a run starts.</div></div>
         <div><input id="s_u1" placeholder="user 1"></div><div><input id="s_u2" placeholder="user 2"></div><div><input id="s_u3" placeholder="user 3"></div>
       </div>
     </div>
@@ -500,6 +501,12 @@
     </div>
   </section>
 </main>
+<dialog id="erpDlg" aria-labelledby="erpTitle" style="width:min(520px,94vw)">
+  <h3 id="erpTitle">ERP login required</h3>
+  <p id="erpWhy" role="alert"></p>
+  <p class="mini" id="erpHow"></p>
+  <div class="foot"><button class="ghost" onclick="$('#erpDlg').close()">Later</button><button class="ghost" id="erpStop" onclick="$('#erpDlg').close();jobControl('stop')">Stop the run</button>{% if not viewing %}<button id="erpGo" onclick="$('#erpDlg').close();jobControl('resume')">Resume Automation</button>{% endif %}</div>
+</dialog>
 <dialog id="actDlg" aria-labelledby="actTitle">
   <h3 id="actTitle">Execute PI Actions</h3>
   <div class="mini" id="actLead" role="status"></div>
@@ -776,6 +783,7 @@ async function loadSettings(){
   $("#s_driver").value=r.erp_driver||"fixture"; $("#s_dry").checked=!!r.dry_run;
   $("#s_win").value=e.window_title||""; $("#s_save").value=e.save_dir||"";
   $("#s_url").value=e.url||""; $("#s_browser").value=e.browser_path||"";
+  $("#s_user").value=e.user||"";
   const u=e.users||[]; $("#s_u1").value=u[0]||""; $("#s_u2").value=u[1]||""; $("#s_u3").value=u[2]||"";
 }
 async function saveSettings(){
@@ -784,6 +792,7 @@ async function saveSettings(){
   ST.run.erp_driver=$("#s_driver").value; ST.run.dry_run=$("#s_dry").checked;
   ST.erp.window_title=$("#s_win").value; ST.erp.save_dir=$("#s_save").value;
   ST.erp.url=$("#s_url").value; ST.erp.browser_path=$("#s_browser").value;
+  ST.erp.user=$("#s_user").value.trim().toUpperCase();
   ST.erp.users=[$("#s_u1").value,$("#s_u2").value,$("#s_u3").value];
   await api("/api/config/settings","POST",ST); toast("Settings saved"); loadStatus();
 }
@@ -1136,7 +1145,16 @@ function renderLive(){
   syncSel("live");
   tickSince(); if(!ACT.data||ACT.data.exec_id!==m.exec_id){ if(ACT.want!==m.exec_id){ ACT.want=m.exec_id; loadActions(); } }
 }
-function updateLiveControls(){ const st=STREAM.meta&&STREAM.meta.state, run=(st==="running"), pau=(st==="paused");
+// The run stands still until somebody signs in to the ERP again: said on every page of the panel, once for every reason.
+let ERPSAID=""; function erpLogin(m){
+  const d=$("#erpDlg"), need=m&&m.state==="paused"&&m.pause_kind==="erp_login";
+  if(!need){ if(m&&m.state!=="paused") ERPSAID=""; if(d.open) d.close(); return; }
+  const key=m.exec_id+(m.last_seq||"")+m.pause_note; $("#erpWhy").textContent=m.pause_note||"";
+  const c=m.counts||{}; $("#erpHow").textContent=(m.erp_user?`This run belongs to the ERP user ${m.erp_user}. `:"")+`${c.processed||0} of ${c.total||0} PIs are finished and are not done again. `+(c.processing?`${c.processing} is checked again from its beginning; a Save that was already pressed is looked up, not repeated. `:"")+"Nothing goes on until the ERP user is verified.";
+  if(key!==ERPSAID&&!document.querySelector("dialog[open]")){ ERPSAID=key; d.showModal(); } }
+async function watchErp(){ if(STREAM.es&&STREAM.meta) return; try{ const j=await api("/api/worker/status"), x=j.worker&&j.worker.current_exec||(j.running||{}).exec_id; if(x) erpLogin((await api("/api/executions/"+x)).meta); else erpLogin({state:"done"}); }catch(e){} }
+setInterval(watchErp,10000); setTimeout(watchErp,1500);
+function updateLiveControls(){ erpLogin(STREAM.meta); const st=STREAM.meta&&STREAM.meta.state, run=(st==="running"), pau=(st==="paused");
   $("#pauseBtn").style.display=run?"":"none"; $("#resumeBtn").style.display=pau?"":"none"; $("#stopBtn").style.display=(run||pau)?"":"none"; }
 async function loadLive(){ loadActions(); if(!STREAM.es&&!STREAM.meta) openActiveWhenReady(); if(STREAM.meta){ renderLive(); updateLiveControls(); } }
 async function jobControl(cmd){ const ids=["#pauseBtn","#resumeBtn","#stopBtn"], b=$({pause:ids[0],resume:ids[1],stop:ids[2]}[cmd]), was=b.textContent;

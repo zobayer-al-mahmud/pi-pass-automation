@@ -120,6 +120,9 @@ class ErpActions:
                 nonlocal saved
                 if not self.allowed(it):                     # the last moment; what is open is closed with Cancel
                     raise self.approve.Halt(OFF + ". Nothing was saved")
+                wrong = self.cap.wrong_user()
+                if wrong:
+                    raise self.approve.Halt(wrong + " Nothing was saved")
                 if actions.under_review(actions.history(self.active()), it["pi_number"]):
                     raise self.approve.Halt("This PI was set to Manual Review meanwhile. Nothing was saved")
                 self.note(it, "saving", "Pressing Save")
@@ -148,7 +151,7 @@ class ErpActions:
                     ". Save was pressed: check this PI in the ERP" if saved else ". Nothing was saved")
             finally:
                 self.gate.busy_with = ""
-            trouble = self.cap.session_trouble()
+            trouble = self.cap.session_trouble() or ("" if blocking else self.cap.wrong_user())
             if not trouble:
                 return result, message, blocking
             self.log.error("erp", f"{trouble} {it['pi_number']} goes on after the login", pi=it["pi_number"])
