@@ -637,6 +637,26 @@ def give_back() -> None:
             pass
 
 
+MENU_BOX = (12, 100, 170, 440)         # where the Action menu drops down
+
+
+def _menu_area(ox, oy):
+    """That part of the screen, or None when it cannot be seen."""
+    try:
+        x0, y0, x1, y1 = MENU_BOX
+        return view.mouse().screenshot().convert("L").crop((ox + x0, oy + y0, ox + x1, oy + y1))
+    except Exception:  # noqa: BLE001 - then the click counts as it always did
+        return None
+
+
+def _same_picture(a, b) -> bool:
+    from PIL import ImageChops
+    if a is None or b is None:
+        return False
+    changed = sum(ImageChops.difference(a, b).histogram()[25:])
+    return changed < 0.03 * a.width * a.height
+
+
 def _focus_frame(hwnd):
     import win32gui
     import win32con
@@ -815,6 +835,18 @@ def capture_submitted(save_dir, *, max_pis=10, settings=None, status_cb=None,
         pyautogui.click(x, y)
         time.sleep(pause)
 
+    def exit_screen(pause):
+        """Action -> Exit. The first click after another window was in front can be lost (seen on a PC over VNC). A menu
+        that did not drop down is clicked again at once. Exit is NEVER clicked without the menu: in Document Storage the
+        "X" that deletes the second file is at that very place."""
+        for _ in range(4):
+            before = _menu_area(ox, oy)
+            click_rel("action_menu", pause=0.8)
+            if not _same_picture(before, _menu_area(ox, oy)):
+                click_rel("action_exit", pause=pause)
+                return
+            _focus_frame(hwnd)
+
     def shot(name):
         try:
             pyautogui.screenshot().save(os.path.join(shots, name))
@@ -871,8 +903,7 @@ def capture_submitted(save_dir, *, max_pis=10, settings=None, status_cb=None,
                 return True
             if seen in ("entry", "docstore", "unknown") and exits < 3:
                 _focus_frame(hwnd)
-                click_rel("action_menu", pause=0.8)
-                click_rel("action_exit", pause=2.0)
+                exit_screen(2.0)
                 exits += 1
                 if seen == "unknown":
                     return True
@@ -1130,8 +1161,7 @@ def capture_submitted(save_dir, *, max_pis=10, settings=None, status_cb=None,
                 seen = _screen(ox, oy) or until({"docstore", "entry", "register"}, 15.0)
                 if seen not in ("docstore", "unknown"):
                     break
-                click_rel("action_menu", pause=0.8)
-                click_rel("action_exit", pause=0.5)
+                exit_screen(0.5)
                 if until({"entry", "register"}, patience, 1.5):
                     break
             shot(f"pi{idx}_02b_back_to_entry.png")

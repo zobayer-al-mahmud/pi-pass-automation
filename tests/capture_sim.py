@@ -70,6 +70,12 @@ def run(preview_src, attachment_src, save_dir, *, pi="CY261211", direct=None, pr
                                **ab}.items():
             if (x, y) == (px, py):
                 st["clicks"].append(name)
+                if name == "action_menu" and "lost_menus" in st:
+                    st["menu"] = st.get("lost_menus", 0) <= 0
+                    st["lost_menus"] = st.get("lost_menus", 0) - 1
+                if name == "action_exit" and "lost_menus" in st:
+                    assert st.get("menu"), "Exit was clicked without a menu: on the X that deletes a file"
+                    st["menu"] = False
                 if name in ("attachment_btn", "docstore_download", "action_exit"):
                     later(lambda name=name: erp_click(name))
                 if name == "java_save_ok" and not st.get("trouble"):
@@ -107,7 +113,16 @@ def run(preview_src, attachment_src, save_dir, *, pi="CY261211", direct=None, pr
     pag.click, pag.doubleClick = click, open_row
     pag.press, pag.hotkey = press, hotkey
     pag.typewrite = typewrite
-    pag.screenshot = lambda *a, **k: types.SimpleNamespace(save=lambda p: spend(0.15))
+    def screenshot(*a, **k):
+        if "lost_menus" not in st:
+            return types.SimpleNamespace(save=lambda p: spend(0.15))
+        from PIL import Image
+        im = Image.new("RGB", (1920, 1080), (200, 200, 200))
+        if st.get("menu"):
+            im.paste((60, 80, 120), (325, 160, 480, 510))
+            st["menu"] = "seen"
+        return im
+    pag.screenshot = screenshot
     url = "http://h/reports/rwservlet?report=GR_2351&P_PI_NO=777"
     gui = types.ModuleType("win32gui")
     gui.IsWindowVisible, gui.GetClassName = lambda h: True, lambda h: "{X}"

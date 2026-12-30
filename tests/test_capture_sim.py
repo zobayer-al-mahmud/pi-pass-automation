@@ -139,3 +139,18 @@ def test_document_storage_that_never_closes_is_named_and_not_the_preview(tmp_pat
     st = {"lost_exits": 99}
     pairs, _, clicks, _ = capture_sim.run(PREVIEW, ATT, tmp_path, st=st)
     assert not pairs and "preview_btn" not in clicks and any("could not be closed" in (m or "") for m in st["messages"])
+
+
+def test_a_menu_that_did_not_open_is_clicked_again_at_once(tmp_path):
+    pairs, quick, clicks, _ = capture_sim.run(PREVIEW, ATT, tmp_path / "a", st={"lost_menus": 0})
+    assert pairs and clicks.count("action_menu") == clicks.count("action_exit") == 2
+    pairs, seconds, clicks, _ = capture_sim.run(PREVIEW, ATT, tmp_path / "b", st={"lost_menus": 1})
+    assert pairs and clicks.count("action_menu") == 3 and clicks.count("action_exit") == 2
+    assert seconds - quick < 3                                            # and not after waiting for the screen in vain
+
+
+def test_exit_is_never_clicked_without_the_menu(tmp_path):
+    """In Document Storage the "X" that deletes the second file is where Exit is in the menu."""
+    st = {"lost_menus": 999}
+    pairs, _, clicks, _ = capture_sim.run(PREVIEW, ATT, tmp_path, st=st)
+    assert not pairs and "action_exit" not in clicks and "preview_btn" not in clicks and clicks.count("action_menu") >= 4
