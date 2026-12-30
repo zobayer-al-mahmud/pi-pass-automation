@@ -163,7 +163,9 @@ The app needs a signed-in Windows desktop with the ERP (Safari, Java, Word), so 
 only gives it an address: nginx there passes the requests on through an SSH connection that the PC opens.
 
 - `piauto/service.py` keeps the panel (production mode, waitress, this PC only) and the SSH connection running and starts again
-  whatever ends. It starts at Windows sign-in. Stop it with `python -m piauto.service --stop`; its record is `logs/service.log`.
+  whatever ends. The service itself is a scheduled task of the user (`deploy/autostart.ps1`): it runs while the user is signed in, and
+  Windows starts it again within a minute, whatever ended it. Stop it with `deploy\autostart.ps1 -Remove` (`--stop` alone lasts a minute);
+  its record is `logs/service.log`.
 - `config/service.yaml` (from `config/service.example.yaml`, never committed) names the server. Sign-in is by SSH key only.
 - On the server, once: `sudo bash install.sh [port] [address]` from `deploy/` (port 8750 unless another is given). It adds one nginx site
   on that port and opens it for private networks, and for one more address if users come through a router; the other applications on the server are not touched.

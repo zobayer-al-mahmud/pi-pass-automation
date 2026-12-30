@@ -1,7 +1,7 @@
 """Keeps the production panel running on this Windows PC and connected to the server on the LAN.
 
-    pythonw -m piauto.service           # run until stopped (started by itself at Windows sign-in)
-    python -m piauto.service --stop     # end the panel and the connection; a run in progress goes on
+    pythonw -m piauto.service           # run until stopped (started and kept running by Windows: deploy/autostart.ps1)
+    python -m piauto.service --stop     # end the panel and the connection; a run in progress goes on. deploy/autostart.ps1 -Remove ends it for good
 
 It starts the panel in production mode, for this PC only, and an SSH connection through which the server
 passes the users' requests on. Whatever ends is started again. It needs a signed-in, unlocked Windows desktop,
@@ -71,6 +71,24 @@ def keep_awake(on: bool = True) -> bool:
     return bool(ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(continuous | (system_required if on else 0))))
 
 
+def _bound():
+    """A Windows job that ends the panel and the connection together with this program, also when it is killed: left over,
+    they would keep the port and an old program in use. What they start themselves is not in it, so a run goes on."""
+    if os.name != "nt":
+        return None
+    try:
+        import win32job
+        job = win32job.CreateJobObject(None, "")
+        info = win32job.QueryInformationJobObject(job, win32job.JobObjectExtendedLimitInformation)
+        info["BasicLimitInformation"]["LimitFlags"] = (win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                                                       | win32job.JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK)
+        win32job.SetInformationJobObject(job, win32job.JobObjectExtendedLimitInformation, info)
+        return job
+    except Exception as e:                       # everything works without it, only leftovers are possible
+        log.warning("the panel cannot be bound to this program: %s", e)
+        return None
+
+
 class Child:
     """One program that has to run. When it ends it is started again: at once, then after 5, 10, ... 60 seconds."""
 
@@ -78,6 +96,7 @@ class Child:
         self.name, self.command, self.env = name, command, env
         self.p, self.started, self.tries, self.next = None, 0.0, 0, 0.0
         self.port = PORT                             # of the panel
+        self.job = None                              # _bound()
 
     def tend(self, now: float) -> None:
         if self.p and self.p.poll() is None:
@@ -99,6 +118,12 @@ class Child:
                 self.next = now + min(60, 5 * self.tries)
                 log.error("%s could not be started: %s", self.name, e)
                 return
+        if self.job:
+            try:
+                import win32job
+                win32job.AssignProcessToJobObject(self.job, int(self.p._handle))
+            except Exception as e:
+                log.warning("%s cannot be bound to this program: %s", self.name, e)
         self.started = now
         log.info("%s started (pid %s)", self.name, self.p.pid)
 
@@ -180,8 +205,9 @@ def run() -> int:
         h.close()
         lock.close()
         return 1
-    children = _children()
+    children, job = _children(), _bound()
     for c in children:
+        c.job = job
         path = os.path.join(LOGS, f"service_{c.name}.log")
         if os.path.exists(path) and os.path.getsize(path) > 5_000_000:
             os.replace(path, path + ".1")

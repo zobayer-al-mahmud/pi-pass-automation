@@ -26,6 +26,10 @@ try {
         "This PC works for the account(s) $($others.Name -join ', ') until now. Their data stays separate and is not shown to $User, but they are offline from now on."
         if ((Read-Host "Let this PC work for $User instead? (y/n)") -ne 'y') { throw 'Nothing was changed.' }
     }
+    if (-not $NoStart) {                                                  # or Windows starts it again within a minute (autostart.ps1)
+        $paused = Get-ScheduledTask -TaskName 'P.I Pass Automation' -TaskPath '\' -ErrorAction SilentlyContinue
+        if ($paused) { $paused | Disable-ScheduledTask | Out-Null }
+    }
     foreach ($d in @($others.FullName) + $to) {
         $p = if ($d) { Join-Path $d 'python\python.exe' }
         if ($p -and (Test-Path $p) -and -not $NoStart) { Push-Location $d; & $p -m piauto.service --stop; $code2 = $LASTEXITCODE; Pop-Location; if ($code2) { throw "The program in $d could not be stopped. Is a run going on?" } }
@@ -58,4 +62,8 @@ try {
     if (-not $NoStart) { & (Join-Path $to 'deploy\autostart.ps1') -Python $python }
     ''
     "DONE. Go back to the panel: $server"
-} catch { ''; Write-Host "NOT FINISHED: $($_.Exception.Message)" -ForegroundColor Red; exit 1 }
+} catch {
+    ''; Write-Host "NOT FINISHED: $($_.Exception.Message)" -ForegroundColor Red
+    if ($paused) { $paused | Enable-ScheduledTask | Out-Null }            # what ran before goes on
+    exit 1
+}

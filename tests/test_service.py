@@ -115,3 +115,31 @@ def test_the_pc_of_an_admin_gets_a_secret_and_no_ssh(place, monkeypatch):
     assert len(panel.env["PIAUTO_STATION_SECRET"]) > 30 and panel.env["PIAUTO_STATION_SECRET"] == other.env["PIAUTO_STATION_SECRET"]
     assert service._children()[0].env["PIAUTO_STATION_SECRET"] != panel.env["PIAUTO_STATION_SECRET"]        # new at every start
     assert "t" not in " ".join(other.command).split()                    # the token is on no command line
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+def test_a_killed_service_leaves_no_panel_behind_but_a_run_goes_on(place):
+    """30 Dec 2026: the service was killed from outside. Leftovers would keep the port and an old program in use."""
+    import subprocess
+    import win32event
+    sleeper = "import time; time.sleep(60)"
+    panel = (f"import subprocess, sys, time; r = subprocess.Popen([sys.executable, '-c', {sleeper!r}]); "
+             f"open('pids', 'w').write(str(r.pid)); time.sleep(60)")
+    main = (f"import os, sys, time; sys.path.insert(0, {service.ROOT!r}); from piauto import service; service.LOGS = os.getcwd(); "
+            f"service.ROOT = os.getcwd(); c = service.Child('panel', [sys.executable, '-c', {panel!r}]); c.job = service._bound(); "
+            f"c.tend(0); print(c.p.pid, flush=True); time.sleep(60)")
+    p = subprocess.Popen([sys.executable, "-c", main], cwd=place, stdout=subprocess.PIPE, text=True)
+    import win32api
+    import win32con
+    child = win32api.OpenProcess(win32con.SYNCHRONIZE, False, int(p.stdout.readline()))
+    pids = place / "pids"
+    assert _wait(lambda: pids.exists() and pids.read_text())
+    run = win32api.OpenProcess(win32con.SYNCHRONIZE | win32con.PROCESS_TERMINATE, False, int(pids.read_text()))
+    try:
+        p.kill()
+        assert win32event.WaitForSingleObject(child, 10000) == win32event.WAIT_OBJECT_0
+        assert win32event.WaitForSingleObject(run, 1000) == win32event.WAIT_TIMEOUT
+    finally:
+        win32api.TerminateProcess(run, 1)
+        p.wait(10)
+        p.stdout.close()
