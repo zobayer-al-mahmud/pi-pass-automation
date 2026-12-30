@@ -28,7 +28,7 @@ from .home import HOME, PROGRAM
 
 KINDS = ("automation", "erp", "application", "authentication", "activity", "worker")
 CODES = faults.CODES
-VERSION = "1"
+VERSION = "2"                                  # another one: the index is made anew
 FIELDS = ("id", "ts", "account", "user", "kind", "level", "code", "message", "pi", "run", "stage", "action", "attempt", "result",
           "pc", "erp_user", "place", "why", "fix", "at", "trace", "detail", "source")
 _lock = threading.RLock()
@@ -67,7 +67,8 @@ def _entry(**e) -> dict:
 
 
 def _id(*parts) -> str:
-    return hashlib.sha1("|".join(map(str, parts)).encode()).hexdigest()[:12]
+    """Always the same for the same record, however the account is written: its folder is in small letters."""
+    return hashlib.sha1("|".join(map(str, parts)).casefold().encode()).hexdigest()[:12]
 
 
 # --- from the records to entries ----------------------------------------------------------------------------
@@ -327,7 +328,13 @@ def main(argv=None) -> int:
     ap.add_argument("--trace", action="store_true", help="with the full error trace")
     ap.add_argument("--json", action="store_true", help="one JSON object per line")
     a = ap.parse_args(argv)
-    homes = {os.path.basename(os.path.normpath(d)): d for d in glob.glob(os.path.join(PROGRAM, "workspaces", "*", "")) if not d.rstrip("/\\").endswith((".new", ".moving"))}
+    try:                                                       # only the names are looked at
+        import yaml
+        with open(os.path.join(HOME, "config", "admin.yaml"), encoding="utf-8") as f:
+            names = {str(x["username"]).lower(): str(x["username"]) for x in (yaml.safe_load(f) or {}).get("accounts") or []}
+    except (OSError, ValueError, KeyError, TypeError):
+        names = {}
+    homes = {names.get(os.path.basename(os.path.normpath(d)), os.path.basename(os.path.normpath(d))): d for d in glob.glob(os.path.join(PROGRAM, "workspaces", "*", "")) if not d.rstrip("/\\").endswith((".new", ".moving"))}
     book = Book(os.path.join(HOME, "logs", "diagnostics.db"))
     book.refresh(homes or {"": HOME}, HOME)
     got = book.search(q=" ".join(a.words), pi=a.pi, user=a.user, account=a.account, kind=a.kind, code=a.code, run=a.run, until=a.until,

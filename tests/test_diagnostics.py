@@ -107,6 +107,29 @@ def test_reading_again_doubles_nothing_and_misses_nothing(home):
     assert _all(home, level="ERROR")["entries"][0]["code"] == "WORKER_OFFLINE"
 
 
+def test_the_command_and_the_panel_share_one_index(home, monkeypatch, capsys):
+    """The folder of an account is in small letters, its name is not: still one entry each."""
+    ws = home / "workspaces" / "zed"
+    _failed_run(ws)
+    (home / "config").mkdir()
+    (home / "config" / "admin.yaml").write_text("accounts: [{username: Zed, password_hash: geheim}]\n", encoding="utf-8")
+    monkeypatch.setattr(diagnostics, "HOME", str(home))
+    monkeypatch.setattr(diagnostics, "PROGRAM", str(home))
+    capsys.readouterr()                                                     # what the run printed
+    assert diagnostics.main(["--problems", "--json"]) == 0
+    out = capsys.readouterr().out
+    first = [json.loads(line) for line in out.splitlines()]
+    assert len(first) == 2 and {e["account"] for e in first} == {"Zed"} and "geheim" not in out
+    b = diagnostics.Book(str(home / "logs" / "diagnostics.db"))
+    for name in ("Zed", "zed", "ZED"):
+        with open(next(ws.rglob("events.jsonl")), "a", encoding="utf-8") as f:
+            f.write("\n")                                                  # the file changed, so it is read again
+        b.refresh({name: str(ws)}, str(home))
+        assert b.search(level="problems")["total"] == 2
+    diagnostics.main(["--pi", "A-1"])
+    assert capsys.readouterr().out.count("PI_NOT_IN_REGISTER") == 3          # the summary and the two tries
+
+
 def test_filters_by_day_user_kind_and_words(home):
     for day, user, kind, say in ((28, "Zed", "activity", "Imported a PI list"), (29, "Amy", "activity", "Changed the settings"), (30, "Zed", "application", "100% broken_x")):
         journal.write(kind, "INFO", say, user=user, ts=f"2026-12-{day}T12:00:00")
