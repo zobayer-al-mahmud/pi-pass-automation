@@ -46,6 +46,8 @@ def main():
 
     def capture_one(settings, cap_dir, item, log, cap=None, failures=None):
         pi, cb, out = item["pi_number"], worker._mk_cb(log, item["pi_number"], failures), {}
+        if said("crash.txt") == pi:
+            raise ValueError("no window handle, password=hunter2-secret")
         cb(step="located", state="done")
         end = control.clock.time() + float(said("slow.txt", "0"))
         while control.clock.time() < end:

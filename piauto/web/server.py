@@ -45,7 +45,9 @@ from .. import execlog
 from .. import dashboard
 from .. import documents
 from .. import desktop
+from .. import diagnostics
 from .. import filestore
+from .. import journal
 from .. import station
 from .. import sync
 from ..home import PROGRAM, remote
@@ -123,7 +125,7 @@ def real_run_only():
 # server, see cs.hub), that of an Admin on the Admin's own PC. What is not named here can never show one account the data of another.
 CENTRAL = {"static", "healthz", "login", "logout", "new_password", "index", "api_password", "api_accounts", "api_accounts_reset",
            "api_accounts_active", "api_accounts_delete", "api_accounts_ask", "api_accounts_refuse", "api_accounts_pair",
-           "api_accounts_unpair", "api_accounts_worker", "api_workspace", "station_pair", "station_next", "station_reply", "station_package",
+           "api_accounts_unpair", "api_accounts_worker", "api_workspace", "api_diagnostics", "station_pair", "station_next", "station_reply", "station_package",
            "worker_next", "worker_file", "worker_sync", "worker_answer", "worker_move", "worker_program"}
 # Asked by the central panel itself of a workspace on the server, never passed on for a user.
 INNER = {"ws_begin", "ws_file", "ws_sync", "ws_lost"}
@@ -188,6 +190,61 @@ def _number(name, default) -> int:
         return int(request.args.get(name, default))
     except ValueError:
         abort(400)
+
+
+def _signed(what, name) -> None:
+    """A sign-in on record. A name that is no account is not written down: people type their password there by mistake."""
+    known = next((a["username"] for a in accounts.overview() if a["username"].casefold() == str(name or "").strip().casefold()), "")
+    level, say = {"in": ("INFO", "Signed in"), "out": ("INFO", "Signed out"), "failed": ("WARNING", "Sign-in failed: wrong username or password, or a disabled account"),
+                  "blocked": ("ERROR", "Too many wrong passwords from this address: sign-in is stopped for 5 minutes")}[what]
+    journal.write("authentication", level, say, user=known or "(unknown name)", result=what, address=request.remote_addr,
+                  browser=str(request.user_agent)[:200])
+
+
+# What a user changed, in words. Reading is not written down. Runs, retries and ERP actions have records of their own as well.
+DONE = {"api_jobs": "Started a run", "api_pi_retry": "Retried the check of a PI", "api_jobs_control": "Pause, resume or stop", "api_jobs_cancel": "Took a waiting run out of the queue",
+        "api_pis_import": "Imported a PI list", "api_pis_fetch": "Fetched the PI list", "api_actions_switch": "Switched automatic Pass / Send Back",
+        "api_actions_confirm": "Confirmed ERP actions", "api_actions_retry": "Retried an ERP action", "api_actions_lift": "Lifted a Manual Review",
+        "api_checklist": "Changed the checklist", "api_suppliers": "Changed the supplier profiles", "api_settings": "Changed the settings",
+        "api_password": "Changed the own password", "api_accounts": "Created an account", "api_accounts_reset": "Reset a password",
+        "api_accounts_active": "Enabled or disabled an account", "api_accounts_delete": "Deleted an account", "api_accounts_ask": "Asked for an account",
+        "api_accounts_refuse": "Refused a request", "api_accounts_pair": "Made a code for a PC", "api_accounts_unpair": "Disconnected a PC",
+        "api_accounts_worker": "Made a code for the automation PC", "api_pc_check": "Looked at the automation PC", "api_workspace": "Opened a workspace"}
+KNOWN = {"api_password", "api_actions_switch", "api_actions_confirm", "api_actions_retry", "api_actions_lift"}
+_TOLD = ("command", "enabled", "exec_id", "index", "job_id", "username", "active", "login_mode")
+
+
+@app.after_request
+def activity(r):
+    """Who changed what, and whether it was accepted. Written once, by the program the user is signed in to."""
+    if STATION or request.method in ("GET", "HEAD", "OPTIONS") or request.endpoint not in DONE or not session.get("user"):
+        return r
+    if r.status_code < 400 and (request.endpoint in KNOWN or request.endpoint.startswith("api_accounts")):
+        return r                                 # accounts.jsonl and actions.jsonl have it already
+    body = request.get_json(silent=True) if request.is_json else None
+    body = body if isinstance(body, dict) else {}
+    told = {k: body[k] for k in _TOLD if isinstance(body.get(k), (str, int, bool))}
+    for k in ("selected_pis", "items"):
+        if isinstance(body.get(k), list):
+            told[k] = len(body[k])
+    why = ""
+    if r.status_code >= 400 and r.is_json and not r.is_streamed:
+        why = str((r.get_json(silent=True) or {}).get("error") or "")
+    journal.write("activity", "WARNING" if r.status_code >= 400 else "INFO", DONE[request.endpoint] + (f": refused. {why}" if r.status_code >= 400 else ""),
+                  user=session["user"], account=_workspace() if session.get("mark") is not None else session["user"], result="refused" if r.status_code >= 400 else "done",
+                  status=r.status_code, detail=told)
+    return r
+
+
+@app.errorhandler(Exception)
+def unexpected(e):
+    """An error nobody was prepared for: in full in the log, with a reference for the user."""
+    from werkzeug.exceptions import HTTPException
+    if isinstance(e, HTTPException):
+        return e
+    ref = journal.exception(e, f"The panel could not answer {request.method} {request.path}", user=session.get("user"), endpoint=request.endpoint)
+    say = f"Something went wrong in the program. Reference: {ref}. Try once more; if it comes back, give this reference to the Super Admin."
+    return (jsonify({"error": say, "ref": ref}), 500) if request.path.startswith(("/api/", "/worker/", "/ws/", "/station/")) else (say, 500, {"Content-Type": "text/plain"})
 
 
 @app.after_request
@@ -268,9 +325,11 @@ def login():
         if not hasattr(data, "get"):
             abort(400)
         if _too_many(request.remote_addr):
+            _signed("blocked", data.get("username"))
             say = "Too many wrong passwords. Wait 5 minutes and try again."
             return (jsonify({"error": say}) if request.is_json else render_template("login.html", error=say, first=first)), 429
         account = accounts.sign_in(data.get("username"), data.get("password"))
+        _signed("in" if account else "failed", data.get("username"))
         if account:
             session["user"], session["mark"] = account["username"], account["session"]
             session.permanent = True
@@ -297,6 +356,8 @@ def new_password():
 
 @app.route("/logout")
 def logout():
+    if session.get("user"):
+        _signed("out", session["user"])
     session.clear()
     return redirect(url_for("login"))
 
@@ -1728,6 +1789,33 @@ def _linked_pc(name) -> str:
     return next((a["pc"] for a in accounts.overview() if a["username"] == name), "")
 
 
+def _homes(who) -> dict:
+    """{account: folder} of the workspaces whose records ``who`` may see: the own, as the Super Admin all of them."""
+    boss = accounts.role(who) == accounts.SUPER
+    names = [a["username"] for a in accounts.overview() if boss or a["username"] == who]
+    return {n: spaces.folder(n) if spaces.has(n) else cs.ROOT for n in names if spaces.has(n) or _here(n)}
+
+
+@app.route("/api/diagnostics")
+@login_required
+def api_diagnostics():
+    """Problems, sign-ins, activity and the state of the automation PC, searchable. An Admin gets the own ones only, whatever is asked for;
+    traces and other accounts are for the Super Admin. ?format=jsonl for a file."""
+    who = session["user"]
+    boss = accounts.role(who) == accounts.SUPER
+    asked = {k: request.args.get(k, "")[:200] for k in ("q", "pi", "user", "account", "kind", "level", "code", "since", "until", "run")}
+    if not boss:
+        asked["account"] = who
+    book = diagnostics.Book(os.path.join(cs.ROOT, "logs", "diagnostics.db"))
+    book.refresh(_homes(who), cs.ROOT)
+    limit = max(1, min(_number("limit", 100), 5000))
+    got = book.search(**asked, limit=limit, offset=max(0, _number("offset", 0)), traces=boss)
+    if request.args.get("format") == "jsonl":
+        return Response("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in got["entries"]), mimetype="application/x-ndjson",
+                        headers={"Content-Disposition": 'attachment; filename="diagnostics.jsonl"'})
+    return jsonify({**got, "codes": diagnostics.CODES, "kinds": diagnostics.KINDS, "boss": boss, "accounts": [a["username"] for a in accounts.overview(who)]})
+
+
 @app.route("/api/workspace", methods=["GET", "POST"])
 @login_required
 def api_workspace():
@@ -1961,6 +2049,8 @@ def main(argv=None):
     args = p.parse_args(argv)
     if cs.production():
         from waitress import serve
+        if cs.hub():
+            spaces.watch()
         left = 0 if cs.hub() else wk.clear_interrupted(older_than=60, every_run=True)
         if not cs.hub():
             documents.start()

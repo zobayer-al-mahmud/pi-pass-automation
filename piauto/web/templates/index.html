@@ -182,6 +182,7 @@
     <a data-s="dashboard" class="active">Overview</a>
     <a data-s="pis">PI Register &amp; Live</a>
     <a data-s="logs">Live Logs</a>
+    <a data-s="diag">Diagnostics</a>
     <a data-s="report">Reports</a>
     <a data-s="checklist">Checklist &amp; tolerances</a>
     <a data-s="suppliers">Supplier profiles</a>
@@ -436,6 +437,26 @@
   </section>
 
   <!-- SETTINGS -->
+  <section class="section" id="diag">
+    <h2>Diagnostics</h2><div class="lead">What went wrong, where, why, and what to do. Every problem is listed once. Runs, ERP actions, sign-ins, changes by users and the state of the automation PC are kept for good.</div>
+    <div class="panel">
+      <form class="toolbar" onsubmit="loadDiag();return false" style="flex-wrap:wrap">
+        <select id="dgLevel" onchange="loadDiag()" aria-label="Status" style="max-width:170px"><option value="problems">Problems only</option><option value="ERROR">Errors only</option><option value="">Everything</option></select>
+        <input id="dgPi" placeholder="PI number" aria-label="PI number" style="max-width:170px">
+        <input id="dgQ" placeholder="Words, user, reference…" aria-label="Words" style="max-width:200px">
+        <select id="dgKind" onchange="loadDiag()" aria-label="Area" style="max-width:190px"><option value="">All areas</option><option value="automation">Runs and checks</option><option value="erp">ERP</option><option value="application">Program errors</option><option value="authentication">Sign-ins and accounts</option><option value="activity">Changes by users</option><option value="worker">Automation PC</option></select>
+        <select id="dgCode" onchange="loadDiag()" aria-label="Kind of problem" style="max-width:210px"><option value="">All kinds of problems</option></select>
+        <select id="dgAcc" onchange="loadDiag()" aria-label="Account" style="max-width:150px;display:none"><option value="">All accounts</option></select>
+        <label class="mini" for="dgFrom">From</label><input id="dgFrom" type="date" onchange="loadDiag()" style="max-width:150px"><label class="mini" for="dgTo">to</label><input id="dgTo" type="date" onchange="loadDiag()" style="max-width:150px">
+        <button>Search</button><button type="button" class="ghost" onclick="clearDiag()">Clear</button>
+        <span class="spacer" style="flex:1"></span><button type="button" class="ghost" onclick="location.href='/api/diagnostics?format=jsonl&limit=5000&'+diagQuery()" title="One entry per line, for a developer or Claude">⤓ File</button>
+      </form>
+      <div class="chips" id="dgSum" style="margin:12px 0"></div>
+      <div class="tbl-wrap" style="max-height:66vh"><table><thead><tr><th>Time</th><th>What happened</th><th>PI</th><th>User</th><th>Area</th></tr></thead><tbody id="dgRows"></tbody></table></div>
+      <div class="mini" id="dgFoot" style="margin-top:8px"></div>
+    </div>
+  </section>
+
   <section class="section" id="settings">
     <h2>Settings</h2><div class="lead">Runtime configuration for the bot and the live ERP driver.</div>
     <div class="panel"><b>Run</b>
@@ -574,10 +595,29 @@ document.querySelectorAll("#nav a").forEach(a=>a.onclick=()=>{
   const s=a.dataset.s;
   if(s==="report"){ loadReport(); loadDashboard(); checkReport(); loadHistory(); }
   else if(s==="dashboard") loadDashboard();
+  else if(s==="diag") loadDiag();
   else if(s==="pis"){ loadPis(); loadLive(); loadPc(); loadWaiting(); }
   else if(s==="logs") loadLogs();
   else if(s==="account") loadAccounts();
 });
+// ---- diagnostics ----
+const CODE_NAME=c=>({ERP_DATABASE_ERROR:"ERP database error",ERP_WRONG_USER:"Another ERP user",ERP_LOGIN_LOST:"ERP login lost",ERP_CLOSED:"ERP not open",SAVE_NOT_CONFIRMED:"Save not confirmed",PI_NOT_IN_REGISTER:"PI not found in the ERP",ERP_WRONG_SCREEN:"ERP on another screen",PI_ENTRY_NOT_OPENED:"PI Entry not opened",VALUE_NOT_READ:"Manual review",DIFFERENCE:"Mismatch",SWITCH_OFF:"Automatic switched off",WORKER_CLOCK:"Automation PC: wrong clock",WORKER_OFFLINE:"Automation PC offline",SIGN_IN_FAILED:"Sign-in failed",PROGRAM_ERROR:"Program error"}[c]||String(c||"").toLowerCase().replaceAll("_"," ").replace(/^./,x=>x.toUpperCase()));
+let DG={rows:[],n:100};
+function diagQuery(){ const v=i=>$("#"+i).value.trim(); return new URLSearchParams({level:v("dgLevel"),pi:v("dgPi"),q:v("dgQ"),kind:v("dgKind"),code:v("dgCode"),account:v("dgAcc"),since:v("dgFrom"),until:v("dgTo")}).toString(); }
+function clearDiag(){ ["dgPi","dgQ","dgKind","dgCode","dgFrom","dgTo"].forEach(i=>$("#"+i).value=""); $("#dgLevel").value="problems"; loadDiag(); }
+function pickCode(c){ $("#dgCode").value=$("#dgCode").value===c?"":c; loadDiag(); }
+async function loadDiag(n=100){ DG.n=n; let d; try{ d=await api("/api/diagnostics?limit="+n+"&"+diagQuery()); }catch(e){ $("#dgFoot").textContent=e.message; return; }
+  DG.rows=d.entries; const code=$("#dgCode"), was=code.value; if(code.options.length<2) d.codes.forEach(c=>code.add(new Option(CODE_NAME(c),c))); code.value=was;
+  const acc=$("#dgAcc"); if(d.boss&&d.accounts.length>1&&acc.options.length<2){ acc.style.display=""; d.accounts.forEach(a=>acc.add(new Option(a,a))); if(VIEWING){ acc.value=WS; return loadDiag(n); } }
+  $("#dgSum").innerHTML=d.summary.map(s=>`<button class="ghost" aria-pressed="${was===s.code}" onclick="pickCode('${escAttr(s.code)}')">${esc(CODE_NAME(s.code))} <b>${s.n}</b></button>`).join("");
+  $("#dgRows").innerHTML=d.entries.map((e,i)=>`<tr style="cursor:pointer" tabindex="0" role="button" aria-expanded="false" onclick="openDiag(${i},this)" onkeydown="if(event.key==='Enter')openDiag(${i},this)"><td class="mini" style="white-space:nowrap">${when(e.ts)}</td><td><span class="tag ${e.level==="ERROR"?"mismatch":e.level==="WARNING"?"waiting":"done"}">${e.level==="INFO"?"OK":esc(CODE_NAME(e.code)||e.level)}</span> ${esc(e.message)}${e.attempt>1?` <span class="mini">(try ${e.attempt})</span>`:""}</td><td class="mono">${esc(e.pi||"")}</td><td>${esc(e.user||e.account||"")}</td><td class="mini">${esc({automation:"Run",erp:"ERP",application:"Program",authentication:"Sign-in",activity:"Change",worker:"Automation PC"}[e.kind]||e.kind)}</td></tr>`).join("")
+    ||'<tr><td colspan="5" class="mini" style="padding:16px">Nothing found. '+($("#dgLevel").value?"No problem matches; choose “Everything” to see all entries.":"")+'</td></tr>';
+  $("#dgFoot").innerHTML=`${d.entries.length} of ${d.total}, newest first`+(d.total>d.entries.length?` · <button class="link" onclick="loadDiag(${Math.min(n+200,5000)})">Show more</button>`:""); }
+function openDiag(i,tr){ const next=tr.nextElementSibling; if(next&&next.dataset.more){ next.remove(); tr.setAttribute("aria-expanded","false"); return; }
+  const e=DG.rows[i], line=(n,v)=>v?`<div><span class="mini">${n}</span> ${esc(v)}</div>`:"", d=e.detail&&typeof e.detail==="object"?e.detail:null;
+  const row=document.createElement("tr"); row.dataset.more=1; tr.setAttribute("aria-expanded","true");
+  row.innerHTML=`<td></td><td colspan="4" style="line-height:1.7">${line("Where:",e.place)}${line("Why:",e.why)}${e.fix?`<div><span class="mini">What to do:</span> <b>${esc(e.fix)}</b></div>`:""}${d&&d.seen?line("Seen:",d.seen.join(" · ")):""}${line("Run:",e.run)}${line("ERP user:",e.erp_user)}${line("PC:",e.pc)}<div class="mini">Reference ${esc(e.id)} · ${esc(e.ts)}${e.code?" · "+esc(e.code):""}${e.at?" · "+esc(e.at):""}</div>${e.trace?`<details><summary class="mini">Details for the developer</summary><pre style="white-space:pre-wrap;font-size:12px">${esc(e.trace)}</pre></details>`:""}</td>`;
+  tr.after(row); }
 function gotoSection(s){ const a=document.querySelector(`#nav a[data-s="${s}"]`); if(a) a.click(); }
 
 // ---- dashboard ----

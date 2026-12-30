@@ -227,6 +227,22 @@ the ERP, with its own settings, rules, PI list, runs, reports, documents, ERP ac
   `dist/PI-Pass-Automation-setup.zip` (never committed); it holds no account, password, employee number or data.
 - The data of an Admin is on the Admin's PC only: back up `%LOCALAPPDATA%\PI Pass Automation` there.
 
+### Finding out what went wrong
+
+*Diagnostics* in the panel searches all records: runs, ERP actions, program errors, sign-ins, changes by users and the state of the automation PC, by
+PI, user, day, status and kind of problem. Every problem is one entry with where it happened, why, and what to do. An Admin sees the own account,
+the Super Admin all, with the error traces.
+
+For a developer or Claude, on the server (one SSH call, reads only):
+
+    cd ~/piauto/central && PYTHONPATH=.:lib python3 -m piauto.diagnostics --problems --since 1d
+    ... --pi MT2304442          ... --code SAVE_NOT_CONFIRMED --json          ... --kind application --trace          ... <reference>
+
+- **Records** (never changed, kept for good): `logs/executions/<run>/events.jsonl` and `logs/actions.jsonl` of a workspace, `logs/accounts.jsonl`, and
+  `logs/journal/<application|authentication|activity|worker>-<yyyymm>.jsonl` (`piauto/journal.py`). `logs/diagnostics.db` is only an index and can be deleted.
+- **A new kind of problem:** add it to `piauto/faults.py` with its cause and solution once it is understood.
+- **Secrets** are taken out before anything is written (`journal.scrub`, `journal.clean`). A name that is no account is not kept either.
+
 ### Accounts and roles
 
 There is one Super Admin, the first account. Only the Super Admin creates, approves, resets, disables and deletes accounts. All others are

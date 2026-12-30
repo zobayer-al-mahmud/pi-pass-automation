@@ -25,6 +25,7 @@ import time
 from datetime import datetime
 
 from .home import HOME
+from .journal import clean
 
 # Project root = the parent of the piauto package (e.g. D:\APPA), so paths are stable wherever
 # the process is launched from (the detached worker's CWD is not always the project root).
@@ -268,6 +269,7 @@ class ExecutionLog:
         level = level.upper()
         if level not in LEVELS:
             level = "INFO"
+        message, detail = clean(message), clean(detail)        # an error text can quote anything
         with self._lock:
             self._seq += 1
             ev = {"seq": self._seq, "ts": _now_iso(), "pi": pi or "",

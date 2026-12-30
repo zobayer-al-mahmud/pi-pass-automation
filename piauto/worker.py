@@ -35,7 +35,7 @@ import uuid
 from datetime import datetime, timedelta
 from html import unescape
 
-from . import control, execlog
+from . import control, execlog, journal
 from .home import remote
 from .execlog import ExecutionLog, ROOT, EXEC_ROOT
 
@@ -549,7 +549,8 @@ def execute_job(job: dict, *, settings: dict = None, cap_dir: str = None,
             refresh_run_report(log, report_path)
         return log.exec_id
     except Exception as e:
-        log.error("system", f"Execution failed: {type(e).__name__}: {e}")
+        ref = journal.exception(e, "The run ended with an error", run=log.exec_id, user=job.get("by"))
+        log.error("system", f"Execution failed: {type(e).__name__}: {e}", detail={"ref": ref})
         traceback.print_exc()
         # Still emit a consolidated report of whatever PIs completed before the error, so an errored
         # run is never blank and its history link isn't dead (per-PI reports were already written).
@@ -624,6 +625,7 @@ def _execute_retry(job, settings, cap_dir, exec_root, cfg) -> str:
         log.warning("retry", "Retry stopped by user")
     except Exception as e:  # noqa: BLE001
         traceback.print_exc()
+        journal.exception(e, "A retry ended with an error", run=exec_id, user=job.get("by"), pi=ref.get("pi_number"))
         if log is not None and log._cur is not None:
             _pi_error_result(log, log._cur["pi_number"], f"Retry stopped: {type(e).__name__}: {e}")
     finally:
@@ -686,6 +688,7 @@ def _execute_actions(job, settings, exec_root, cap_dir=None, approve=None) -> st
         stop_why = "Stopped by user"
     except Exception as e:  # noqa: BLE001
         traceback.print_exc()
+        journal.exception(e, "The confirmed ERP actions ended with an error", run=exec_id, user=job.get("by"))
         stop_why = f"{type(e).__name__}: {e}"
     finally:
         if log is not None and before:
@@ -982,6 +985,7 @@ def _process_pi_live(item, settings, cap_dir, cfg, log):
         pair = _attempt()
     except Exception as e:  # noqa: BLE001
         failures.append(f"{type(e).__name__}: {e}")
+        journal.exception(e, "Opening a PI in the ERP ended with an error", run=log.exec_id, pi=label)
         log.error("capture", f"{label}: capture failed ({type(e).__name__}: {e})",
                   pi=label)
     if not pair or not pair.get("erp_pdf"):
@@ -996,6 +1000,7 @@ def _process_pi_live(item, settings, cap_dir, cfg, log):
         r, rec = check_pair(pair["erp_pdf"], pair.get("att_pdf"), cfg, log, run_id=log.exec_id,
                             expected_pi=item.get("pi_number"))
     except Exception as e:  # noqa: BLE001 — one PI's verification crash must not abort the rest
+        journal.exception(e, "Checking a PI ended with an error", run=log.exec_id, pi=label)
         return _pi_error_result(log, label, f"verification crashed ({type(e).__name__}: {e}) — "
                                 "re-check this PI", extra={"verify_crashed": True})
     _write_pi_report(log, r)
@@ -1031,6 +1036,7 @@ def _process_pi_pair(erp_pdf, att_pdf, cfg, log):
     try:
         r, rec = check_pair(erp_pdf, att_pdf, cfg, log, run_id=log.exec_id)
     except Exception as e:  # noqa: BLE001 — one PI's verification crash must not abort the rest
+        journal.exception(e, "Checking a PI ended with an error", run=log.exec_id, pi=(log._cur or {}).get("pi_number"))
         return _pi_error_result(log, os.path.basename(erp_pdf),
                                 f"verification crashed ({type(e).__name__}: {e}) — re-check this PI",
                                 extra={"verify_crashed": True})
@@ -1043,6 +1049,7 @@ def _pi_error_result(log, label, remark, *, mark_processing=False, extra=None):
     individual report, and return (result, rec). Never raises. ``mark_processing`` marks the PI
     'processing' first when no check_pair ran for it, so the reordered pi_done finishes a distinct
     in-flight row instead of overwriting an earlier PI that shares this PI Number."""
+    remark = journal.clean(remark)
     if mark_processing:
         log.pi_processing(label)
     log.error("result", f"PI verification incomplete — {remark}", pi=label)
@@ -1307,6 +1314,7 @@ def serve(poll_interval=POLL_INTERVAL):
                 time.sleep(poll_interval)
         except Exception as e:  # keep the daemon alive across unexpected errors
             print(f"[worker] loop error: {type(e).__name__}: {e}", flush=True)
+            journal.exception(e, "The worker program met an error between two runs")
             traceback.print_exc()
             time.sleep(poll_interval)
 

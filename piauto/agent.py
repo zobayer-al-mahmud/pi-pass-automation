@@ -25,7 +25,7 @@ from urllib.parse import urlencode
 
 import yaml
 
-from . import desktop, station, sync
+from . import desktop, journal, station, sync
 from .home import PROGRAM
 
 CONFIG = os.path.join(PROGRAM, "config", "worker.yaml")
@@ -71,7 +71,7 @@ class Refused(Exception):
 
 class Agent:
     def __init__(self, cfg, *, program=None):
-        self.cfg, self.conn, self.was = cfg, None, None
+        self.cfg, self.conn, self.was, self.once = cfg, None, None, False
         self.version, self.failed = station.version(), None
         self.program = program or [sys.executable, "-m", "piauto.worker", "--once"]
         self.auth = {"Authorization": "Bearer " + cfg["token"], "Content-Type": "application/json"}
@@ -95,8 +95,36 @@ class Agent:
             raise Refused(r.status, body)
         return body
 
+    def records(self, arrived: dict = None):
+        """The journal lines of this PC that the server does not have yet, and how far that is. ``arrived``: they are there now."""
+        folder, mark = os.path.join(PROGRAM, journal.FOLDER), os.path.join(PROGRAM, "logs", "journal_sent.json")
+        if arrived is not None:
+            if arrived:
+                sync.write(mark, json.dumps(arrived).encode())
+            return None
+        try:
+            with open(mark, encoding="utf-8") as f:
+                at = json.load(f)
+        except (OSError, ValueError):
+            at = {}
+        lines, new = [], dict(at)
+        for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
+            with open(os.path.join(folder, name), "rb") as f:
+                f.seek(at.get(name, 0))
+                data = f.read(200_000)
+            data = data[:data.rfind(b"\n") + 1]
+            if data:
+                lines += data.decode("utf-8", "replace").splitlines()
+                new[name] = at.get(name, 0) + len(data)
+        return lines, new if lines else {}
+
     def said(self, status) -> None:
         if status != self.was:
+            if status is None and self.was == 200:
+                journal.write("worker", "WARNING", "The server cannot be reached from the automation PC", pc=desktop.pc())
+            elif status == 200 and self.was is None and self.once:
+                journal.write("worker", "INFO", "The automation PC reaches the server again", pc=desktop.pc())
+            self.once = True
             log.info("the server answers" if status == 200 else f"the server answers with {status}" if status else "the server cannot be reached")
             self.was = status
 
@@ -297,7 +325,9 @@ class Agent:
             n += 1
             try:
                 self.go_on()
-                got = json.loads(self.ask("/worker/next", self.about(True)))
+                about, seen = self.about(True), self.records()
+                got = json.loads(self.ask("/worker/next", {**about, "journal": seen[0]}))
+                self.records(seen[1])
                 if got.get("command"):
                     c = got["command"]
                     self.ask("/worker/answer", {"id": c["id"], "answer": desktop.look() if c["name"] == "look" else {}})
@@ -309,6 +339,7 @@ class Agent:
                         except (OSError, ValueError, subprocess.SubprocessError) as e:
                             self.failed = got["update"].get("version")      # not again and again; the panel says that it is older
                             log.error("not updated: %s", e)
+                            journal.write("worker", "ERROR", f"The automation PC was not updated: {e}", pc=desktop.pc())
                     time.sleep(10)
                 elif got.get("job"):
                     self.do(got)
@@ -318,6 +349,7 @@ class Agent:
                 time.sleep(3)
             except Exception:  # noqa: BLE001 - the worker must keep running
                 log.exception("something unexpected")
+                journal.exception(sys.exc_info()[1], "The program of the automation PC met an error", pc=desktop.pc())
                 time.sleep(5)
 
 

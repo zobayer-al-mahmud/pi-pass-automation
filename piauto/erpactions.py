@@ -13,7 +13,7 @@ from __future__ import annotations
 import traceback
 import uuid
 
-from . import actions, control
+from . import actions, control, journal
 
 
 OFF = "Automatic Pass / Send Back was switched OFF"
@@ -146,6 +146,8 @@ class ErpActions:
                 raise
             except Exception as e:  # noqa: BLE001 - one PI never ends the run
                 traceback.print_exc()
+                journal.exception(e, f"The ERP action ended with an error ({'after' if saved else 'before'} Save)", run=self.log.exec_id,
+                                  pi=it["pi_number"], action=it["action"], user=it.get("by"))
                 result = "unconfirmed" if saved or saved_before else "failed"
                 message = f"{type(e).__name__}: {e}" + (
                     ". Save was pressed: check this PI in the ERP" if saved else ". Nothing was saved")

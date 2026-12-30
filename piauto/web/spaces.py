@@ -13,6 +13,7 @@ import glob
 import http.client
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -24,7 +25,7 @@ from datetime import datetime
 
 import yaml
 
-from .. import execlog, station
+from .. import execlog, journal, station
 from ..home import PROGRAM
 from . import accounts, link
 from . import config_store as cs
@@ -330,8 +331,50 @@ def heard(about: dict) -> None:
     _worker.update({k: about[k] for k in keep if k in about}, seen=time.monotonic())
 
 
+def keep_records(lines) -> None:
+    """Journal lines of the automation PC, into the server's journal. A line that is sent twice has the same id and counts once."""
+    for line in lines if isinstance(lines, list) else ():
+        try:
+            e = json.loads(line)
+            if e["kind"] in journal.KINDS and re.fullmatch(r"[0-9a-f]{12}", e["id"]):
+                month = datetime.fromisoformat(e["ts"]).strftime("%Y%m")
+                path = os.path.join(cs.ROOT, journal.FOLDER, f"{e['kind']}-{month}.jsonl")
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with journal._lock, open(path, "a", encoding="utf-8", newline="\n") as f:
+                    f.write(json.dumps(journal.scrub(e), ensure_ascii=False) + "\n")
+        except (KeyError, TypeError, ValueError, OSError):
+            continue
+
+
+def watch(every: float = 5.0) -> None:
+    """Write down every change of the automation PC's state, once: offline, back, a wrong clock, an update, another ERP user."""
+    def work():
+        was, user = None, None
+        while True:
+            time.sleep(every)
+            try:
+                pc = _worker.get("pc") or "The automation PC"
+                now = "never" if not _worker["seen"] else "offline" if not online() else "clock" if _clock_wrong() else "older" if outdated() else "ready"
+                if now != was and not (was is None and now == "never"):
+                    level, say = {"offline": ("ERROR", "The worker went offline"), "clock": ("ERROR", _clock_wrong()),
+                                  "older": ("INFO", "The worker takes over a new version"), "ready": ("INFO", "The worker is online and ready"),
+                                  "never": ("INFO", "")}[now]
+                    journal.write("worker", level, say, pc=pc, result=now, run=_dispatched().get("job_id"))
+                was = now
+                name = _worker.get("erp_user") or ""
+                if name and name != user:
+                    if user is not None:
+                        journal.write("worker", "INFO", f"The ERP on the worker is signed in as {name} now (before: {user})", pc=pc, erp_user=name)
+                    user = name
+            except Exception as e:  # noqa: BLE001 - it only writes down
+                journal.exception(e, "The state of the worker could not be written down")
+                time.sleep(60)
+    threading.Thread(target=work, daemon=True, name="watch-worker").start()
+
+
 def next_job(about: dict, wait: float = 15.0) -> dict:
     heard(about)
+    keep_records(about.get("journal"))
     end = time.monotonic() + wait
     # a worker from before it could update itself would ask again and again without a pause: it says no time
     if outdated() and "clock" in about and not _dispatched().get("started"):

@@ -24,7 +24,7 @@ DOWN = re.compile(rf"config/(?:checklist|suppliers|settings|actions)\.yaml|logs/
                   rf"logs/executions/index\.jsonl|logs/executions/{_NAME}/(?:{_NAME}/){{0,6}}{_NAME}|logs/erp_capture/{_NAME}")
 UP = re.compile(rf"logs/ppino_map\.json|logs/report\.html|logs/run\.jsonl|logs/executions/{_NAME}/(?:{_NAME}/){{0,6}}{_NAME}|"
                 rf"logs/erp_capture/{_NAME}|logs/autorun_shots/{_NAME}\.png|logs/jobs/running\.json|logs/jobs/done/{_NAME}\.json")
-LINES = re.compile(rf"logs/actions\.jsonl|logs/executions/index\.jsonl|logs/executions/{_NAME}/events\.jsonl")
+LINES = re.compile(rf"logs/journal/[a-z]+-\d{{6}}\.jsonl|logs/actions\.jsonl|logs/executions/index\.jsonl|logs/executions/{_NAME}/events\.jsonl")
 ACTIONS = "logs/actions.jsonl"
 STATE = os.path.join("logs", "jobs", "sync.json")              # on the server: what was accepted of the job in progress
 PIECE = 6_000_000                                              # of files in one message
