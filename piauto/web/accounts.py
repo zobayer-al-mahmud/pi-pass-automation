@@ -302,6 +302,12 @@ def is_worker(token) -> bool:
     return hmac.compare_digest((_load().get("worker") or {}).get("token") or "-", given)
 
 
+def worker_signature(data: bytes) -> str:
+    """Proves to the worker that a program comes from this server: only both of them know its token's digest."""
+    key = (_load().get("worker") or {}).get("token") or secrets.token_hex(16)
+    return hmac.new(key.encode(), data, "sha256").hexdigest()
+
+
 def _pair_worker(data, given, pc) -> tuple:
     w = data.get("worker") or {}
     p = w.get("pair")

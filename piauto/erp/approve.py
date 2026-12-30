@@ -18,6 +18,8 @@ import os
 import re
 from difflib import SequenceMatcher
 
+import time as real_time
+
 from .. import control
 from ..actions import PASS, SEND_BACK, TASKS
 from ..control import clock as time
@@ -146,6 +148,22 @@ def _picture(ox, oy):
     return pyautogui.screenshot().convert("L").crop((ox + x0, oy + y0, ox + x1, oy + y1))
 
 
+HOLD = 0.15                      # seconds a button is held down
+
+
+def press(mouse, x, y) -> None:
+    """Press a button of the approval window the way a person does: go there, hold it down for a moment, let go. A click
+    without any duration sometimes only moves the focus to the button, and the ERP does nothing (seen four times with Save:
+    afterwards it had the focus frame, and nothing else had changed). Never interrupted halfway."""
+    mouse.moveTo(x, y)
+    real_time.sleep(HOLD)
+    mouse.mouseDown()
+    try:
+        real_time.sleep(HOLD)
+    finally:
+        mouse.mouseUp()
+
+
 def _covered(before, now) -> bool:
     """Something (a message of the ERP) lies over the part that looked like ``before``."""
     from PIL import ImageChops
@@ -166,15 +184,16 @@ def tidy(remark="") -> str:
     def read(name, psm=7):
         x0, y0, x1, y1 = BOX[name]
         return cap._read_box(ox, oy, (x0 + dx, y0 + dy, x1 + dx, y1 + dy), psm) or ""
-    for _ in range(2):
+    for n in range(5):                                       # looked at once more after the last Cancel
         dx, dy = _shift(ox, oy) or (0, 0)
         if not re.search(r"Win\s*Approval", read("window"), re.I):
             return "" if cap._screen(ox, oy) in ("register", "unknown") else (
                 "The ERP is not on the PI Register. Open it with the submitted list, then press Resume.")
         text = _written(read("remark", 6))
-        if (text and not same_text(remark, text)) or not re.search(r"Cancel", read("cancel"), re.I):
+        if n == 4 or (text and not same_text(remark, text)) or not re.search(r"Cancel", read("cancel"), re.I):
             break
-        control.Hands(real, time).click(ox + POINT["cancel"][0] + dx, oy + POINT["cancel"][1] + dy)
+        control.check()
+        press(real, ox + POINT["cancel"][0] + dx, oy + POINT["cancel"][1] + dy)
         time.sleep(2.0)
     return "An approval window is still open in the ERP. Close it with Cancel, then press Resume."
 
@@ -268,12 +287,23 @@ def act(action, pi_number, amount, remark="", *, settings=None, note=None, savin
     def handled(status):
         return re.search(r"Verif|Approv|Pass" if action == PASS else r"Back|Return", status, re.I)
 
+    def cancelled() -> bool:
+        """Close the approval window with Cancel, which saves nothing. A Cancel that was lost is pressed again, but only
+        while the window is seen to be open and says Cancel at that place."""
+        for _ in range(3):
+            if not (window_open() and re.search(r"Cancel", read("cancel") or "", re.I)):
+                break
+            control.check()
+            press(real, *at("cancel"))
+            if until(lambda: not window_open(), 6.0):
+                break
+        return not window_open() and cap._screen(ox, oy) == "register"
+
     def give_up(why):
-        """Close the approval window with Cancel. Nothing was saved."""
+        """Close the approval window. Nothing was saved."""
         shot("cancelled")
-        if window_open() and re.search(r"Cancel", read("cancel") or "", re.I):
-            click("cancel")
-            if until(lambda: not window_open(), 15.0) and cap._screen(ox, oy) == "register":
+        if window_open():
+            if cancelled():
                 raise Refused(why + ". Cancelled, nothing was saved")
         raise Halt(why + ". Nothing was saved, but the approval window may still be open: press Cancel in it")
 
@@ -287,8 +317,7 @@ def act(action, pi_number, amount, remark="", *, settings=None, note=None, savin
         if _written(read("remark", 6)) or not re.search(r"Cancel", read("cancel") or "", re.I):
             raise Halt("An approval window with a remark is already open in the ERP. Close it first")
         note("Closing the approval window that was left open")
-        click("cancel")
-        if not until(lambda: not window_open(), 15.0) or cap._screen(ox, oy) != "register":
+        if not cancelled():
             raise Halt("The approval window that was left open could not be closed. Press Cancel in it")
     note("Save was pressed before. Asking the PI Register what became of it" if saved_before else "Searching the PI Register")
     search()
@@ -372,7 +401,7 @@ def act(action, pi_number, amount, remark="", *, settings=None, note=None, savin
     control.check()                                          # the last moment a Stop prevents the action
     if saving:
         saving()
-    real.click(*at("save"))
+    press(real, *at("save"))
 
     # 5. what the register says now
     note("Saved. Reading the result from the PI Register")

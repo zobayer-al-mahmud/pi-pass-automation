@@ -1,11 +1,12 @@
 """Puts the program of the central panel on the server, after every change of the program:
 
-    python deploy/station/build.py --server http://HOST:8750     # first the setup file for the PCs
+    python deploy/station/build.py --server http://HOST:8750     # first the setup file for a new worker
     python deploy/server/push.py [--lib FOLDER_WITH_WHEELS]      # --lib: also the web libraries, only the first time
 
 The server (config/service.yaml) signs users in and passes their requests on to their PCs. It gets the program as it is in
 git and the setup file. Its accounts (~/piauto/central/config/admin.yaml) and records stay as they are and are never sent from
-here. When the new program does not answer, the one before is put back.
+here. When the new program does not answer, the one before is put back. A run in progress is waited for. The worker then takes
+the new program over by itself (piauto/agent.py); only other libraries still need Worker-Setup.cmd there.
 """
 import argparse
 import io
@@ -22,6 +23,13 @@ SETUP = os.path.join(ROOT, "dist", "PI-Pass-Automation-setup.zip")
 AT = "piauto/central"
 SWAP = r"""set -eu
 cd ~/piauto/central
+# not in the middle of somebody's run: no new one is started, and the one in progress is waited for
+if [ -d workspaces ] && [ "$1" = start ]; then
+  touch workspaces/hold; trap 'rm -f ~/piauto/central/workspaces/hold' EXIT
+  busy() { grep -q '"job_id"' workspaces/dispatch.json 2>/dev/null; }
+  if busy; then echo "a run is in progress: the update waits until it has ended"; fi
+  while busy; do sleep 2; done
+fi
 mkdir -p ~/.config/systemd/user
 [ -d new/lib ] && { rm -rf lib; mv new/lib lib; }
 [ -f new/dist/PI-Pass-Automation-setup.zip ] && { mkdir -p dist; mv new/dist/*.zip dist/; }
@@ -74,11 +82,12 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--lib", default="", help="folder with the wheels of Flask, waitress and PyYAML for the server's Python")
     ap.add_argument("--no-start", action="store_true", help="only copy")
+    ap.add_argument("--now", action="store_true", help="do not wait for a run in progress; it pauses for some seconds")
     a = ap.parse_args()
     with open(os.path.join(ROOT, "config", "service.yaml"), encoding="utf-8") as f:
-        ssh = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", yaml.safe_load(f)["server"]]
+        ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", "-o", "StrictHostKeyChecking=yes", yaml.safe_load(f)["server"]]
     subprocess.run(ssh + [f"umask 077; mkdir -p {AT}/config {AT}/logs && cd {AT} && rm -rf new && tar xzf -"], input=package(a.lib), check=True)
-    return subprocess.run(ssh + ["bash -s " + ("nostart" if a.no_start else "start")], input=SWAP.encode()).returncode
+    return subprocess.run(ssh + ["bash -s " + ("nostart" if a.no_start else "now" if a.now else "start")], input=SWAP.encode()).returncode
 
 
 if __name__ == "__main__":

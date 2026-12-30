@@ -124,7 +124,7 @@ def real_run_only():
 CENTRAL = {"static", "healthz", "login", "logout", "new_password", "index", "api_password", "api_accounts", "api_accounts_reset",
            "api_accounts_active", "api_accounts_delete", "api_accounts_ask", "api_accounts_refuse", "api_accounts_pair",
            "api_accounts_unpair", "api_accounts_worker", "api_workspace", "station_pair", "station_next", "station_reply", "station_package",
-           "worker_next", "worker_file", "worker_sync", "worker_answer", "worker_move"}
+           "worker_next", "worker_file", "worker_sync", "worker_answer", "worker_move", "worker_program"}
 # Asked by the central panel itself of a workspace on the server, never passed on for a user.
 INNER = {"ws_begin", "ws_file", "ws_sync", "ws_lost"}
 
@@ -1830,6 +1830,12 @@ def api_accounts_worker():
 def worker_next():
     _is_worker()
     return jsonify(spaces.next_job(_json_body()))
+
+
+@app.route("/worker/program")
+def worker_program():
+    _is_worker()
+    return Response(spaces.program(), mimetype="application/zip")
 
 
 @app.route("/worker/file")

@@ -44,8 +44,15 @@ def test_every_click_and_the_window_are_converted(at100, monkeypatch):
     real.click = lambda *a, **k: done.append(("click", *a))
     real.doubleClick = lambda *a, **k: done.append(("double", *a))
     real.press = lambda key, **k: done.append(("press", key))
+    real.moveTo = lambda *a: done.append(("move", *a))
+    real.mouseDown, real.mouseUp = lambda: done.append("down"), lambda: done.append("up")
     monkeypatch.setitem(sys.modules, "pyautogui", real)
     m = view.mouse()
+    from piauto.erp import approve
+    monkeypatch.setattr(approve, "HOLD", 0)
+    approve.press(m, 320 + 631, 60 + 554)                                 # Save: where it is on this screen, held down, let go
+    assert done == [("move", 761, 491), "down", "up"]
+    done.clear()
     m.FAILSAFE = False
     m.click(320 + 206, 60 + 183)
     m.click()

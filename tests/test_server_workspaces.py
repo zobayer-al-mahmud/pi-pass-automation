@@ -92,14 +92,34 @@ def office(tmp_path):
     finally:
         for p in o.programs.values():
             _kill(p)
+        _sweep(tmp_path)
+
+
+def _sweep(at):
+    """On Windows the inner panels of a server that is ended go on alone (on Linux systemd ends them with it)."""
+    if os.name == "nt":
+        import win32api
+        import win32com.client
+        import win32con
+        for x in win32com.client.GetObject("winmgmts:").ExecQuery("SELECT ProcessId, ParentProcessId, CommandLine FROM Win32_Process WHERE Name = 'python.exe'"):
+            if "-m piauto.web --port" in (x.CommandLine or "") and x.ParentProcessId in _ended:
+                try:
+                    win32api.TerminateProcess(win32api.OpenProcess(win32con.PROCESS_TERMINATE, False, x.ProcessId), 1)
+                except win32api.error:
+                    pass
+
+
+_ended = set()
 
 
 def _end(p):
+    _ended.add(p.pid)
     p.terminate()
     p.wait(20)
 
 
 def _kill(p):
+    _ended.add(p.pid)
     p.kill()
     p.wait(20)
 
@@ -253,9 +273,21 @@ def test_only_the_worker_gets_the_files_of_the_job_it_has(office):
     assert _get(o.url, "/worker/next", body={})[0] == 401 and _get(o.url, "/worker/sync", body={}, Authorization="Bearer x")[0] == 401
     assert _get(o.url, "/worker/file?account=Zed&name=config/settings.yaml", **auth)[0] == 410                    # it has no job
     _process(o, "Zed", GOOD)
+    from datetime import datetime
+    clock = lambda: datetime.now().isoformat(timespec="seconds")
     about = {"pc": "W", "version": "old", "erp_user": "ZED", "report": {}}
+    began = time.time()
+    assert _get(o.url, "/worker/next", body=about, **auth)[1] == {} and time.time() - began > 10                     # one that cannot update itself
+    about["clock"] = clock()
     from piauto import station
-    assert _get(o.url, "/worker/next", body=about, **auth)[1] == {}                                               # an older program gets none
+    older = _get(o.url, "/worker/next", body=about, **auth)[1]
+    assert list(older) == ["update"] and _get(o.url, "/worker/program", **auth)[0] == 200                         # an older program gets no job
+    assert _get(o.url, "/worker/program")[0] == 401
+    about["clock"] = clock()
+    (o.at / "server" / "workspaces" / "hold").write_text("")                                                          # an update is waiting for its turn
+    assert _get(o.url, "/worker/next", body={**about, "version": station.version(str(o.at / "server"))}, **auth)[1] == {}
+    assert "being updated" in o.get("Zed", "/api/worker/status")[1]["dispatch"]["why"]
+    (o.at / "server" / "workspaces" / "hold").unlink()
     got = _get(o.url, "/worker/next", body={**about, "version": station.version(str(o.at / "server"))}, **auth)[1]
     assert got["account"] == "Zed" and "config/settings.yaml" in got["manifest"]
     assert _get(o.url, "/worker/file?account=Zed&name=config/settings.yaml", **auth)[0] == 200
@@ -316,3 +348,95 @@ def test_no_name_leads_out_of_a_workspace(tmp_path, name):
     for allowed in (sync.UP, sync.DOWN, sync.LINES, move_in.MOVED):
         with pytest.raises(ValueError):
             sync.place(str(tmp_path), name, allowed)
+
+
+def test_a_wrong_clock_on_the_worker_is_said_and_no_job_is_given(monkeypatch):
+    """30 Dec 2026: it was 14 hours off, and the documents of 23 checks counted as missing."""
+    from datetime import datetime, timedelta
+    from piauto.web import spaces
+    monkeypatch.setattr(spaces, "_worker", {"seen": 0.0})
+    monkeypatch.setattr(spaces, "erp_user", lambda name: "ZED")
+    for off, wrong in ((0, False), (100, False), (-100, False), (14 * 3600, True), (-14 * 3600, True), (400, True)):
+        spaces.heard({"pc": "W", "version": spaces.VERSION, "erp_user": "ZED", "report": {},
+                      "clock": (datetime.now() + timedelta(seconds=off)).isoformat(timespec="seconds")})
+        assert bool(spaces._clock_wrong()) == wrong and ("clock" in spaces._blocked("Zed")) == wrong, off
+    spaces.heard({"pc": "W"})                                               # during a run the last look counts
+    assert spaces._clock_wrong()
+
+
+@pytest.fixture
+def old_worker(tmp_path, monkeypatch):
+    """An agent in a folder of its own, and what the server would send it."""
+    import hashlib
+    import hmac
+    from piauto import agent, station
+    from piauto.web import spaces
+    here = tmp_path / "w"
+    shutil.copytree(os.path.join(ROOT, "piauto"), here / "piauto", ignore=shutil.ignore_patterns("__pycache__"))
+    (here / "piauto" / "old.py").write_text("OLD = 1\n")
+    monkeypatch.setattr(agent, "PROGRAM", str(here))
+    a = agent.Agent({"server": "http://x", "token": "secret"})
+    data = spaces._program()
+    sign = lambda d, token="secret": hmac.new(hashlib.sha256(token.encode()).hexdigest().encode(), d, "sha256").hexdigest()
+    return types.SimpleNamespace(a=a, here=here, data=data, sign=sign, version=station.version(ROOT), now=lambda: station.version(str(here)))
+
+
+def test_the_worker_takes_over_the_program_of_the_server(old_worker, monkeypatch):
+    w = old_worker
+    before = w.now()
+    monkeypatch.setattr(w.a, "ask", lambda *a, **k: w.data)
+    assert w.a.update({"version": w.version, "signature": w.sign(w.data)}) is True
+    assert not (w.here / "logs" / "service.stop").exists()                  # the supervisor is the same and stays
+    assert w.now() == w.version != before and not (w.here / "piauto" / "old.py").exists() and (w.here / "piauto.before" / "old.py").exists()
+
+
+def test_a_new_supervisor_is_started_too(old_worker, monkeypatch):
+    w = old_worker
+    p = w.here / "piauto" / "service.py"
+    p.write_text(p.read_text(encoding="utf-8") + "\n# before\n", encoding="utf-8")
+    monkeypatch.setattr(w.a, "ask", lambda *a, **k: w.data)
+    assert w.a.update({"version": w.version, "signature": w.sign(w.data)}) and (w.here / "logs" / "service.stop").exists()
+
+
+def test_a_program_that_is_not_the_servers_is_never_used(old_worker, monkeypatch):
+    import io
+    import zipfile
+    w, before = old_worker, old_worker.now()
+
+    def packed(change):
+        out = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(w.data)) as a, zipfile.ZipFile(out, "w") as b:
+            for n in a.namelist():
+                b.writestr(n, change(n, a.read(n)))
+            if change("extra", None):
+                b.writestr(*change("extra", None))
+        return out.getvalue()
+    broken = packed(lambda n, d: b"this is no python(" if n == "piauto/worker.py" else d)
+    outside = packed(lambda n, d: ("../evil.py", b"") if n == "extra" else d)
+    for data, signature, version in ((w.data, w.sign(w.data, "other"), w.version), (w.data + b"x", w.sign(w.data), w.version),
+                                     (broken, w.sign(broken), w.version), (outside, w.sign(outside), w.version), (w.data, w.sign(w.data), "another")):
+        monkeypatch.setattr(w.a, "ask", lambda *a, _d=data, **k: _d)
+        with pytest.raises((ValueError, OSError)):
+            w.a.update({"version": version, "signature": signature})
+        assert w.now() == before and not (w.here.parent / "evil.py").exists()
+    # complete and signed, but it cannot be loaded on this PC
+    from piauto import station
+    new = w.here.parent / "n"
+    with zipfile.ZipFile(io.BytesIO(broken)) as z:
+        z.extractall(new)
+    monkeypatch.setattr(w.a, "ask", lambda *a, **k: broken)
+    with pytest.raises(ValueError, match="cannot be loaded"):
+        w.a.update({"version": station.version(str(new)), "signature": w.sign(broken)})
+    assert w.now() == before
+
+
+def test_an_older_worker_updates_itself_and_then_does_what_waits(office):
+    o = office
+    p = o.at / "worker" / "piauto" / "report.py"
+    p.write_text(p.read_text(encoding="utf-8") + "\n# an older version\n", encoding="utf-8")
+    _process(o, "Zed", GOOD)
+    o.worker()
+    o.until(lambda: o.programs["worker"].poll() == 0, 60)                     # it ends by itself; piauto.service starts it again
+    assert "an older version" not in p.read_text(encoding="utf-8") and o.get("Zed", "/api/executions")[1] == []
+    o.worker()
+    assert _run(o, "Zed")["state"] == "done"

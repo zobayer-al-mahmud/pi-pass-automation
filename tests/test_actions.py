@@ -116,6 +116,10 @@ def erp(monkeypatch):
     clock = types.SimpleNamespace(time=lambda: e.t, wall=lambda: e.t, sleep=nap)
     pag = types.ModuleType("pyautogui")
     pag.click, pag.press, pag.typewrite, pag.hotkey = e.click, e.press, e.write, lambda *a, **k: None
+    pag.at = None
+    pag.moveTo, pag.mouseDown = lambda x, y: setattr(pag, "at", (x, y)), lambda: None
+    pag.mouseUp = lambda: pag.click(*pag.at)
+    monkeypatch.setattr(approve, "HOLD", 0)
     pag.screenshot = lambda *a, **k: types.SimpleNamespace(save=lambda p: None)
     monkeypatch.setitem(sys.modules, "pyautogui", pag)
     monkeypatch.setattr(approve, "time", clock)

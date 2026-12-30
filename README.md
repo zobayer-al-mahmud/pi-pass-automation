@@ -166,7 +166,7 @@ PI, no document and no setting; those stay on the PCs. A PC that is off takes on
 - **On the server:** `~/piauto/central`, a service of one user (`systemctl --user status piauto-central`, `deploy/server/piauto-central.service`),
   on 127.0.0.1:8751 behind nginx. `PIAUTO_HUB=1` makes it the central panel. The accounts are there: `config/admin.yaml`; back that up.
 - **After every change of the program:** `python deploy/station/build.py --server http://<server>:8750`, `python deploy/server/push.py`,
-  `deploy\autostart.ps1` on this PC, and the setup again on the other PCs. When the new program does not answer, `push.py` puts the one before back.
+  see *Updates* below. When the new program does not answer, `push.py` puts the one before back.
 - **The first time:** `push.py --lib <folder with the wheels> --no-start`, copy `config/admin.yaml` to the server,
   `loginctl enable-linger` and `systemctl --user enable --now piauto-central` there; then connect the PC of the Super Admin like any other.
 - **Without the server's central panel** (as before 30 Dec 2026): stop it there, take `config/station.yaml` on the Super Admin's PC away and
@@ -197,7 +197,10 @@ the **worker**. Runs of all accounts wait in one queue and are done one after th
 - **When something ends:** the server's queue survives a restart. The agent takes a run up again after its own restart. Without the server for
   8 seconds the run pauses, and goes on by itself when the server is back. A job that was started is never started a second time.
 - **Pass and Send Back** are refused while the worker is offline, and dropped when they were not started within 15 minutes.
-- **Setup of the worker, once and after every program change:** unpack the setup file there, open `Worker-Setup.cmd`, enter the code from *Accounts >
+- **Updates:** `python deploy/server/push.py` waits until the run in progress has ended, updates the server, and the worker fetches the new
+  program from there by itself. It is used only when it is signed for this worker and can be loaded there. A worker with a wrong clock or
+  an older program gets no jobs; the panel says why.
+- **Setup of the worker, once:** unpack the setup file there, open `Worker-Setup.cmd`, enter the code from *Accounts >
   Connect a PC*. Workspaces that were on that PC are copied to the server and compared (`piauto/move_in.py`); the switch is OFF after that.
 - **Backup:** `~/piauto/central/config` and `~/piauto/central/workspaces`.
 

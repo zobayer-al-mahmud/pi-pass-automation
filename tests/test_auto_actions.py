@@ -380,3 +380,57 @@ def test_no_auto_pilot_is_left():
     assert c.get("/api/config/schedule").status_code == 404 and c.post("/api/worker/start").status_code == 404
     page = c.get("/").data.decode("utf-8")
     assert "Execution history" in page and 'id="onDlg"' in page
+
+
+# --- clicks that only move the focus -----------------------------------------------------------------
+@pytest.fixture
+def lost(bot, monkeypatch):
+    """The ERP as seen on 28 and 30 Dec: the first press of a button now and then only gives it the focus frame."""
+    lose, pag, real = [], sys.modules["pyautogui"], sys.modules["pyautogui"].click
+
+    def click(x, y):
+        dx, dy = bot.erp.moved
+        name = next((k for k in ("save", "cancel") if (approve.POINT[k][0] + 320 + dx, approve.POINT[k][1] + 60 + dy) == (x, y)), "")
+        if name in lose and bot.erp.window:
+            lose.remove(name)
+            bot.erp.clicks.append(name + " (lost)")
+            return
+        real(x, y)
+    monkeypatch.setattr(pag, "click", click)
+    actions.set_enabled(True)
+    return lose
+
+
+def test_a_lost_save_is_noticed_and_done_once_without_stopping_the_run(bot, lost):
+    lost += ["save", "cancel"]                                            # the Cancel after it is lost too
+    m = bot.run(GOOD, ALSO)
+    assert bot.user.pauses == []                                          # nobody has to press Cancel in the ERP
+    assert bot.erp.saves == [(ALSO, "pass", ""), (GOOD, "pass", "")]      # the other PI first, then this one again: once each
+    assert [r for r in bot.log() if r[1] != "saving"] == [(GOOD, "unconfirmed"), (ALSO, "done"), (GOOD, "done")]
+    assert [p["erp_action"]["result"] for p in m["pis"]] == ["done", "done"] and not bot.erp.window
+
+
+def test_a_cancel_is_only_repeated_while_the_window_is_open(bot, lost):
+    lost += ["save", "cancel", "cancel", "cancel"]
+    bot.run(GOOD)
+    assert bot.user.pauses == [] and bot.erp.clicks.count("cancel") == 1 and bot.erp.saves == [(GOOD, "pass", "")]
+
+
+def test_a_window_that_cannot_be_closed_still_waits_for_a_person(bot, lost):
+    lost += ["save"] + ["cancel"] * 4
+
+    def closes():
+        lost.clear()
+        bot.erp.window = False
+    bot.user.does = closes
+    bot.run(GOOD)
+    assert len(bot.user.pauses) == 1 and "Close it with Cancel" in bot.user.pauses[0] and bot.erp.saves == [(GOOD, "pass", "")]
+
+
+def test_a_stop_never_leaves_a_button_held_down(monkeypatch):
+    held = []
+    mouse = __import__("types").SimpleNamespace(moveTo=lambda x, y: None, mouseDown=lambda: held.append("down"), mouseUp=lambda: held.append("up"))
+    monkeypatch.setattr(approve.real_time, "sleep", lambda s: held and (_ for _ in ()).throw(KeyboardInterrupt()))
+    with pytest.raises(KeyboardInterrupt):
+        approve.press(mouse, 1, 1)
+    assert held == ["down", "up"]

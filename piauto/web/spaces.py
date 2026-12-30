@@ -31,6 +31,7 @@ from . import config_store as cs
 
 ROOT = os.path.join(cs.ROOT, "workspaces")
 ONLINE_SECONDS = 45
+VERSION = station.version()
 CONFIRMED_SECONDS = 15 * 60               # a Pass or Send Back confirmed longer ago is not done by surprise
 INFO_HEADER = "X-Piauto-Worker"
 _lock = threading.RLock()
@@ -205,7 +206,57 @@ def online() -> bool:
 
 
 def outdated() -> bool:
-    return online() and _worker.get("version") != station.version()
+    return online() and _worker.get("version") != VERSION
+
+
+def _program() -> bytes:
+    """The program of this server for the worker (agent.update)."""
+    import io
+    import zipfile
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for base, dirs, names in os.walk(os.path.join(PROGRAM, "piauto")):
+            dirs[:] = sorted(d for d in dirs if d != "__pycache__")
+            for n in sorted(names):
+                if n.endswith((".py", ".html")):
+                    path = os.path.join(base, n)
+                    with open(path, "rb") as f:                # with a fixed time, so that it is the same file every time
+                        z.writestr(zipfile.ZipInfo(os.path.relpath(path, PROGRAM).replace("\\", "/")), f.read())
+    return out.getvalue()
+
+
+_packed: list = []
+
+
+def program() -> bytes:
+    if not _packed:
+        _packed.append(_program())
+    return _packed[0]
+
+
+CLOCK_SECONDS = 180
+HOLD_SECONDS = 6 * 3600                   # a hold that somebody forgot does not stop the work for ever
+
+
+def held() -> bool:
+    """deploy/server/push.py waits for the end of the run in progress and lets no other one start before the update."""
+    try:
+        return time.time() - os.path.getmtime(os.path.join(ROOT, "hold")) < HOLD_SECONDS
+    except OSError:
+        return False
+
+
+def _clock_wrong() -> str:
+    """The times of a run, its documents and its actions are compared with each other, so both clocks have to agree."""
+    try:
+        said = datetime.fromisoformat(_worker["clock"])
+    except (KeyError, TypeError, ValueError):
+        return ""
+    off = (said - _worker["heard"]).total_seconds()
+    if abs(off) <= CLOCK_SECONDS:
+        return ""
+    return (f"The clock of the automation PC is wrong: it shows {said:%d %b %H:%M}, it is {_worker['heard']:%d %b %H:%M}. "
+            "Set the time zone and the time there; the run then starts by itself.")
 
 
 def _blocked(name) -> str:
@@ -213,7 +264,12 @@ def _blocked(name) -> str:
     if not online():
         return "The automation PC is offline. The run starts by itself when it is back."
     if outdated():
-        return "The automation PC has an older version of the program. Run the setup again there."
+        return "The automation PC is taking over a new version of the program. If this does not change within some minutes, run the setup again there."
+    if held():
+        return "The program is being updated. The run then starts by itself."
+    wrong = _clock_wrong()
+    if wrong:
+        return wrong
     trouble = (_worker.get("report") or {}).get("trouble")
     if trouble:
         return trouble
@@ -268,13 +324,18 @@ def _hand_out() -> dict:
 
 # --- what the worker asks -------------------------------------------------------------------------------
 def heard(about: dict) -> None:
-    keep = ("pc", "version", "erp_user", "report")
+    keep = ("pc", "version", "erp_user", "report", "clock")
+    if "clock" in about:
+        _worker["heard"] = datetime.now()
     _worker.update({k: about[k] for k in keep if k in about}, seen=time.monotonic())
 
 
 def next_job(about: dict, wait: float = 15.0) -> dict:
     heard(about)
     end = time.monotonic() + wait
+    # a worker from before it could update itself would ask again and again without a pause: it says no time
+    if outdated() and "clock" in about and not _dispatched().get("started"):
+        return {"update": {"version": VERSION, "signature": accounts.worker_signature(program())}}
     while True:
         for c in list(_commands.values()):
             if not c.get("sent"):
@@ -282,7 +343,7 @@ def next_job(about: dict, wait: float = 15.0) -> dict:
                 return {"command": {"id": c["id"], "name": c["name"]}}
         got = _hand_out()
         if got or time.monotonic() >= end:
-            heard(about)
+            _worker["seen"] = time.monotonic()
             return got
         time.sleep(0.4)
 

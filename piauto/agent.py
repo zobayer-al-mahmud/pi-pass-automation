@@ -11,6 +11,7 @@ nobody could stop it then; it goes on when the server is back. Nothing here sign
 from __future__ import annotations
 
 import argparse
+import hashlib
 import http.client
 import json
 import logging
@@ -71,7 +72,7 @@ class Refused(Exception):
 class Agent:
     def __init__(self, cfg, *, program=None):
         self.cfg, self.conn, self.was = cfg, None, None
-        self.version = station.version()
+        self.version, self.failed = station.version(), None
         self.program = program or [sys.executable, "-m", "piauto.worker", "--once"]
         self.auth = {"Authorization": "Bearer " + cfg["token"], "Content-Type": "application/json"}
 
@@ -100,7 +101,7 @@ class Agent:
             self.was = status
 
     def about(self, idle: bool) -> dict:
-        out = {"pc": desktop.pc(), "version": self.version}
+        out = {"pc": desktop.pc(), "version": self.version, "clock": datetime.now().isoformat(timespec="seconds")}
         if idle:
             from .erp import capture as cap
             try:
@@ -244,6 +245,51 @@ class Agent:
             subprocess.run([sys.executable, "-c", "from piauto import worker; worker.clear_interrupted(0, every_run=True)"], cwd=PROGRAM,
                            env={**os.environ, "PIAUTO_HOME": home}, timeout=120, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
+    # --- a new program ------------------------------------------------------------------------------------
+    def update(self, wanted: dict) -> bool:
+        """Take over the program of the server. Only between two runs. It is used only when it is signed for this worker,
+        complete, and can be loaded here; the one before is kept beside it."""
+        import hmac
+        import io
+        import shutil
+        import zipfile
+        data = self.ask("/worker/program", method="GET", timeout=120)
+        key = hashlib.sha256(self.cfg["token"].encode()).hexdigest().encode()
+        if not hmac.compare_digest(hmac.new(key, data, "sha256").hexdigest(), str(wanted.get("signature"))):
+            raise ValueError("the new program is not signed for this worker")
+        new = os.path.join(PROGRAM, "update")
+        shutil.rmtree(new, ignore_errors=True)
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            for name in z.namelist():
+                if not re.fullmatch(r"piauto/(?:[A-Za-z0-9_]+/){0,4}[A-Za-z0-9_]+\.(?:py|html)", name):
+                    raise ValueError(f"unexpected file {name!r}")
+            z.extractall(new)
+        if station.version(new) != wanted.get("version"):
+            raise ValueError("the new program is not complete")
+        test = subprocess.run([sys.executable, "-c", "import piauto.agent, piauto.worker, piauto.erpactions, piauto.erp.capture, piauto.erp.approve"],
+                              cwd=new, env={**os.environ, "PIAUTO_HOME": new}, capture_output=True, text=True, timeout=120,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if test.returncode:
+            raise ValueError("the new program cannot be loaded here: " + test.stderr[-300:])
+        here, before = os.path.join(PROGRAM, "piauto"), os.path.join(PROGRAM, "piauto.before")
+
+        def text(folder):
+            with open(os.path.join(folder, "service.py"), "rb") as f:
+                return f.read().replace(b"\r\n", b"\n")
+        supervisor = text(here) != text(os.path.join(new, "piauto"))
+        shutil.rmtree(before, ignore_errors=True)
+        os.replace(here, before)
+        try:
+            os.replace(os.path.join(new, "piauto"), here)
+        except OSError:
+            os.replace(before, here)
+            raise
+        shutil.rmtree(new, ignore_errors=True)
+        if supervisor:                                         # it ends, and Windows starts the new one within a minute
+            sync.write(os.path.join(PROGRAM, "logs", "service.stop"), b"")
+        log.info("updated to %s; it is started again", wanted["version"])
+        return True
+
     # --- for ever --------------------------------------------------------------------------------------
     def run(self, rounds: int = 0) -> None:
         n = 0
@@ -255,6 +301,15 @@ class Agent:
                 if got.get("command"):
                     c = got["command"]
                     self.ask("/worker/answer", {"id": c["id"], "answer": desktop.look() if c["name"] == "look" else {}})
+                elif got.get("update"):
+                    if self.failed != got["update"].get("version"):
+                        try:
+                            if self.update(got["update"]):
+                                return                         # piauto.service starts the new one
+                        except (OSError, ValueError, subprocess.SubprocessError) as e:
+                            self.failed = got["update"].get("version")      # not again and again; the panel says that it is older
+                            log.error("not updated: %s", e)
+                    time.sleep(10)
                 elif got.get("job"):
                     self.do(got)
             except Refused as e:
