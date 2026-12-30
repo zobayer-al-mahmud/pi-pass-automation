@@ -216,7 +216,7 @@ def act(action, pi_number, amount, remark="", *, settings=None, note=None, savin
     hands = control.Hands(real, time)
     cfg = ((settings or {}).get("erp", {}) or {}).get("approve", {}) or {}
     point, box = {**POINT, **(cfg.get("point") or {})}, {**BOX, **(cfg.get("box") or {})}
-    wait = {"search": 45.0, "window": 25.0, "result": 45.0, **(cfg.get("wait") or {})}
+    wait = {"search": 120.0, "window": 25.0, "result": 120.0, **(cfg.get("wait") or {})}
     note = note or (lambda message: None)
 
     hwnd = cap._find_forms_hwnd()
@@ -266,7 +266,7 @@ def act(action, pi_number, amount, remark="", *, settings=None, note=None, savin
         end, watch = time.time() + seconds, cap._Watch()
         while True:
             got = test()
-            if got or time.time() >= end or watch():         # a lost session: no use waiting on
+            if got or time.time() >= end or watch() or cap.no_database(ox, oy):         # a lost session: no use waiting on
                 return got
             time.sleep(every)
 
@@ -283,6 +283,46 @@ def act(action, pi_number, amount, remark="", *, settings=None, note=None, savin
         """The list is empty for this number. "Display" can go on showing the old number, so it is not asked."""
         return ((read("records") or "") in ("0", "O", "o") and _amount(read("amount")) is None
                 and not _written(read("status")))
+
+    def error():
+        """The ERP lost its database: an empty list says nothing then."""
+        said = cap.no_database(ox, oy)
+        if said:
+            shot("after_save")
+            raise Unconfirmed("Save was pressed, but then the ERP could not search any more. " + said)
+
+    def left():
+        """The PI has really left the list. An empty list alone does not prove it: it is also empty while a search is running
+        and when the ERP has lost its database. So the whole list is asked for first, which has to come, and then the PI
+        again, for longer than that took."""
+        asked = time.time()
+        hands.fill(*at("search"), "", wipe=40, interval=0.03)
+        hands.press("enter")
+        time.sleep(0.8)
+        alive = until(lambda: re.fullmatch(r"[1-9]\d*", read("records") or ""), wait["search"])
+        error()
+        took = time.time() - asked if alive else 20.0
+        if saved_before and not alive:
+            shot("after_save")
+            raise Unconfirmed("Save was pressed before, and the PI Register shows no PI at all, so the result cannot be "
+                              "confirmed. Check the filter of the PI Register")
+        # After a new login the register opens with another list, in which the PI is missing for another reason.
+        if saved_before and not until(lambda: re.search(r"Submit", read("filter") or "", re.I), 6.0):
+            shot("after_save")
+            raise Unconfirmed("Save was pressed before. The PI Register does not show the list of submitted PIs now, "
+                              "so the result cannot be confirmed. Choose \"PI Submitted By\" there and press Retry")
+        search()
+        end, since = time.time() + wait["result"], None
+        while time.time() < end:
+            error()
+            since = (since or time.time()) if gone() else None
+            if since and time.time() - since >= max(3.0, 2 * took):
+                error()
+                return True
+            if shown():
+                return False
+            time.sleep(0.5)
+        return False
 
     def handled(status):
         return re.search(r"Verif|Approv|Pass" if action == PASS else r"Back|Return", status, re.I)
@@ -325,22 +365,12 @@ def act(action, pi_number, amount, remark="", *, settings=None, note=None, savin
         seen = 0
         end = time.time() + wait["result"]
         while time.time() < end and seen < 3 and not shown():
+            error()
             seen = seen + 1 if gone() else 0
             time.sleep(0.5)
-        if seen >= 3:                                        # is the list itself alive? then the PI has really left it
-            hands.fill(*at("search"), "", wipe=40, interval=0.03)
-            hands.press("enter")
-            time.sleep(0.8)
-            if until(lambda: re.fullmatch(r"[1-9]\d*", read("records") or ""), wait["search"]):
-                shot("after_save")
-                # After a new login the register opens with another list, in which the PI is missing for another reason.
-                if until(lambda: re.search(r"Submit", read("filter") or "", re.I), 6.0):
-                    return "No longer in the list of submitted PIs"
-                raise Unconfirmed("Save was pressed before. The PI Register does not show the list of submitted PIs now, "
-                                  "so the result cannot be confirmed. Choose \"PI Submitted By\" there and press Retry")
+        if seen >= 3 and left():
             shot("after_save")
-            raise Unconfirmed("Save was pressed before, and the PI Register shows no PI at all, so the result cannot be "
-                              "confirmed. Check the filter of the PI Register")
+            return "No longer in the list of submitted PIs"
         if shown() and handled((read("status") or "").strip()):
             shot("after_save")
             return f"PI Status: {(read('status') or '').strip()}"
@@ -414,9 +444,10 @@ def act(action, pi_number, amount, remark="", *, settings=None, note=None, savin
         shot("after_save")                                   # never answer a question we have not seen
         raise Message("The ERP shows a message after Save. Read and answer it in the ERP")
     search()
-    seen, result, twice = 0, "", False
+    seen, result = 0, ""
     end = time.time() + wait["result"]
     while time.time() < end:
+        error()
         records, number, status = read("records") or "", read("number") or "", (read("status") or "").strip()
         if records in ("0", "O", "o") and gone():
             now = "No longer in the list of submitted PIs"
@@ -426,9 +457,8 @@ def act(action, pi_number, amount, remark="", *, settings=None, note=None, savin
             now = ""
         seen = seen + 1 if now and now == result else int(bool(now))
         result = now
-        if seen >= 3 and result.startswith("No longer") and not twice:
-            search()                                         # typed anew: a lost key also gives an empty list
-            seen, result, twice = 0, "", True
+        if seen >= 3 and result.startswith("No longer") and not left():
+            seen, result, end = 0, "", max(end, time.time() + 10)
             continue
         if seen >= 3:                                        # not just a moment while the list is redrawn
             shot("after_save")

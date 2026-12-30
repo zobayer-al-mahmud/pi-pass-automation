@@ -90,7 +90,12 @@ def run(preview_src, attachment_src, save_dir, *, pi="CY261211", direct=None, pr
         act()
         st["keys"] += presses
         if key == "enter" and st["clicks"] and st["clicks"][-1] == "pi_filter_box":
-            later(lambda wanted=(reads_as or st["typed"]): st.__setitem__("selected", wanted))
+            if st.get("answers") is not None:                    # [(seconds, what "Display" shows, records, message line)]
+                for after, *shows in st["answers"]:
+                    st["queue"].append((st["t"] + after, lambda s=shows: st.update(selected=s[0], records=s[1], line=s[2])))
+                settle()
+            else:
+                later(lambda wanted=(reads_as or st["typed"]): st.__setitem__("selected", wanted))
         spend((0.1 if _pause else 0) + interval * presses)
 
     def open_row(*a, **k):
@@ -136,7 +141,8 @@ def run(preview_src, attachment_src, save_dir, *, pi="CY261211", direct=None, pr
     keep = (cap.time, cap._find_forms_hwnd, cap._minimize_safari, cap._focus_frame, cap._wait_for_save_dialog,
             cap._read_browser_address_url, httpcapture.fetch_pdf, resolver.cache_get, resolver.learn,
             grid.records_from_cache, cap._screen, cap._save_dialog_hwnd, cap._bring_front, cap._selected_pi,
-            cap._attached_files, cap.session_trouble, cap.session_ready)
+            cap._attached_files, cap.session_trouble, cap.session_ready, cap._read_box, cap._LAST[0])
+    cap._ERRORS.clear()
 
     def fetch(u, dest, **k):
         spend(3.0)
@@ -162,6 +168,9 @@ def run(preview_src, attachment_src, save_dir, *, pi="CY261211", direct=None, pr
             return False
         cap._wait_for_save_dialog = dialog_shows
         cap._selected_pi = lambda ox, oy: (spend(0.25), settle(), st["selected"])[2]
+        cap._read_box = lambda ox, oy, box, psm=7: (spend(0.1), settle(), {
+            cap.RECORDS_BOX: st.get("records", "1"), cap.STATUS_BOX: st.get("line", "")}.get(box, ""))[2]
+        cap._LAST[0] = st.get("asked_before", "")
         cap._attached_files = lambda ox, oy: (spend(0.25), files)[1]
         cap._read_browser_address_url = chromium
         cap._screen = lambda ox, oy: (spend(0.25), settle(), None if st.get("trouble") else st["screen"])[2]
@@ -183,7 +192,7 @@ def run(preview_src, attachment_src, save_dir, *, pi="CY261211", direct=None, pr
         (cap.time, cap._find_forms_hwnd, cap._minimize_safari, cap._focus_frame, cap._wait_for_save_dialog,
          cap._read_browser_address_url, httpcapture.fetch_pdf, resolver.cache_get, resolver.learn,
             grid.records_from_cache, cap._screen, cap._save_dialog_hwnd, cap._bring_front, cap._selected_pi,
-            cap._attached_files, cap.session_trouble, cap.session_ready) = keep
+            cap._attached_files, cap.session_trouble, cap.session_ready, cap._read_box, cap._LAST[0]) = keep
         for k, v in saved.items():
             if v is None:
                 sys.modules.pop(k, None)

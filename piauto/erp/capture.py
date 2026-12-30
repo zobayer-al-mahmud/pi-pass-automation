@@ -473,8 +473,31 @@ _GONE = re.compile(r"(?i)FRM-?\s?9\d{4}|ORA-0*(?:28|1012|2396|3113|3114|3135)\b|
                    r"interrupted)")
 
 
+# The message line at the bottom of the ERP window, and "Total record" of the PI Register.
+STATUS_BOX = (8, 858, 1000, 882)
+RECORDS_BOX = (107, 786, 163, 808)
+# 30 Dec 2026: the ERP had lost its database. Every search ended with "FRM-40505: ORACLE error: unable to perform query." and an
+# empty list, which looked like a PI that is not there, and after Save like a PI that was passed.
+_DATABASE = re.compile(r"(?i)(FRM-?\s?405(?:0[5-9]|1\d)\b[^\n|]{0,60}|ORACLE\s+error\b[^\n|]{0,50}|unable\s+to\s+perform\s+query)")
+
+
+def database_error(text) -> str:
+    """The ERP's own words when its database did not answer a search or a Save, else ''."""
+    m = _DATABASE.search(text or "")
+    return " ".join(m.group(0).split()).rstrip(" .") if m else ""
+
+
+def no_database(ox, oy) -> str:
+    """What the message line of the ERP says is wrong with its database, in words for the user; '' when nothing is."""
+    said = database_error(_read_box(ox, oy, STATUS_BOX))
+    return f"The ERP has lost its database connection and cannot search or save ({said}). Sign out of the ERP." if said else ""
+
+
 def lost_session(text) -> str:
     """What a text read from the ERP window says about the session: '' when nothing is wrong with it."""
+    said = database_error(text)
+    if said:
+        return f"The ERP has lost its database connection and cannot search or save ({said}). Sign out of the ERP."
     if _LOG_ON.search(text or ""):
         return "The ERP is logged out and asks for the user name and password."
     m = _GONE.search(text or "")
@@ -500,6 +523,9 @@ def session_trouble() -> str:
         x0, y0, x1, y1 = view.rect(hwnd)
     except Exception:  # noqa: BLE001 - it cannot be seen, which is not proof of a lost session
         return ""
+    at = _where(hwnd)
+    if at and no_database(*at):
+        return no_database(*at)
     im = pyautogui.screenshot().convert("L").crop((max(x0, 0), max(y0, 0), x1, y1))
     if im.width < 200 or im.height < 200:
         return ""                       # minimized
@@ -600,12 +626,27 @@ class _Watch:
         return session_trouble()
 
 
+NOT_LISTED = ("The ERP's list of submitted PIs does not contain this PI (0 records). It may have been handled already, or it is "
+              "outside the dates chosen in the PI Register")
+_LAST = [""]                        # the PI number that was searched last in this run, also by the PI before
+
+
 class NotReady(Exception):
     """The ERP did not get to the screen the next step needs. Nothing is clicked on a wrong screen;
     this PI is tried again from the PI Register."""
 
 
 _READ_AS = {}                       # PI number -> how the screen showed it when its search had run
+_ERRORS = {}                        # PI number -> how often its search ended with a database error
+
+
+def _of_earlier(pi_number, shown, asked) -> bool:
+    """``shown`` is the answer to an EARLIER search, which the ERP gave late, or still stands there from it. PI numbers
+    asked one after the other often differ in one digit, so the closer one counts."""
+    from difflib import SequenceMatcher
+    from ..parse.normalize import normalize_pi_number as norm
+    like = lambda n: SequenceMatcher(None, norm(n), norm(shown)).ratio()
+    return any(norm(a) != norm(pi_number) and like(a) > like(pi_number) for a in asked)
 
 
 def _is_selected(pi_number, shown, before):
@@ -1021,6 +1062,7 @@ def capture_submitted(save_dir, *, max_pis=10, settings=None, status_cb=None,
         except OSError:
             return False
 
+    asked = []                                      # the PI numbers searched before this one
     rows_to_do = list(selected_rows) if selected_rows is not None else list(range(max_pis))
     # Output file index per captured row (used for debug screenshot names + a legacy fallback label).
     labels = list(index_labels) if index_labels is not None else [k + 1 for k in range(len(rows_to_do))]
@@ -1058,6 +1100,8 @@ def capture_submitted(save_dir, *, max_pis=10, settings=None, status_cb=None,
                 # Strictly read-only — a search, never an edit. Override the box via
                 # settings.erp.capture.rel.pi_filter_box if the live screen differs.
                 before = _selected_pi(ox, oy)
+                asked = [a for a in asked if a != pi_number] + ([_LAST[0]] if _LAST[0] and _LAST[0] != pi_number else [])
+                _LAST[0] = pi_number
                 fbx, fby = rel["pi_filter_box"]
                 # The box is emptied first: a previous PI's number can linger in it.
                 pyautogui.fill(ox + fbx, oy + fby, pi_number, wipe=40, interval=0.03)
@@ -1067,7 +1111,7 @@ def capture_submitted(save_dir, *, max_pis=10, settings=None, status_cb=None,
                 if before is None:
                     time.sleep(float(qpause.get("after_filter", 2.8)))
                 else:
-                    end = time.time() + float(qpause.get("search_timeout", 45.0))
+                    end = time.time() + float(qpause.get("search_timeout", 120.0))      # measured: 24 s, at times 55 s
                     # The grid has to be given time to filter before a changed row means anything.
                     settled = time.time() + float(qpause.get("after_filter", 2.8))
                     time.sleep(0.8)
@@ -1082,11 +1126,27 @@ def capture_submitted(save_dir, *, max_pis=10, settings=None, status_cb=None,
                     # proved where the number is real text, not pixels: the Preview is compared with the
                     # PI that was asked for, and a wrong row is failed there by name.
                     moved = last = unreadable = ""
+                    empty = None                            # since when the list has been empty, with nothing left in "Display"
                     while True:
+                        wrong = no_database(ox, oy)
+                        if wrong:
+                            shot(f"pi{idx}_00_query.png")
+                            _ERRORS[pi_number] = _ERRORS.get(pi_number, 0) + 1
+                            if _ERRORS[pi_number] > 2:       # also after a new login: it is this search, the others go on
+                                raise NotReady("The ERP answers the search for this PI with an error, also after a new login: "
+                                               + wrong[wrong.find("(") + 1:wrong.rfind(")")])
+                            signed_in(wrong)
                         shown = _selected_pi(ox, oy)
-                        if _is_selected(pi_number, shown, before):
+                        records = _read_box(ox, oy, RECORDS_BOX) or ""
+                        none = records in ("0", "O", "o")
+                        late = bool(shown) and _of_earlier(pi_number, shown, asked)
+                        if not none and not late and _is_selected(pi_number, shown, before):
                             break
-                        if shown and shown != before:
+                        empty = (empty or time.time()) if none and not shown else None
+                        if empty and time.time() - empty >= float(qpause.get("empty_settle", 10.0)):
+                            shot(f"pi{idx}_00_query.png")
+                            raise NotReady(NOT_LISTED)
+                        if shown and shown != before and not late and not none:
                             moved = moved or shown
                             if shown == last and time.time() >= settled:
                                 unreadable = shown          # a new row, twice the same: it has settled
@@ -1100,7 +1160,7 @@ def capture_submitted(save_dir, *, max_pis=10, settings=None, status_cb=None,
                             shot(f"pi{idx}_00_query.png")
                             if not moved:
                                 # The register never left the row it was on: the search did not run.
-                                raise NotReady("The PI Register did not show this PI after the search")
+                                raise NotReady(NOT_LISTED if none else "The ERP did not answer the search for this PI in time")
                             unreadable = moved
                             break
                         time.sleep(0.4)
@@ -1109,6 +1169,7 @@ def capture_submitted(save_dir, *, max_pis=10, settings=None, status_cb=None,
                             f"{pi_number}: the search ran and the register moved to another row, but its "
                             f"PI number could not be read on screen (read as {unreadable!r}). Opening that "
                             f"row; the Preview confirms which PI it actually is."))
+                asked.append(pi_number)
                 shot(f"pi{idx}_00_query.png")
                 # the filtered PI is now the first row — open it into PI Entry. Give PI Entry time to
                 # actually render before the attachment step below (it opened slowly in a failed run).

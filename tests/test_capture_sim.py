@@ -67,7 +67,7 @@ def test_an_erp_that_does_not_answer_is_never_clicked_blindly(tmp_path):
     st = {}
     pairs, _, clicks, steps = capture_sim.run(PREVIEW, ATT, tmp_path, st=st, lag=300)
     assert pairs == [] and clicks == ["pi_filter_box"] and ("located", "failed") in steps
-    assert "did not show this PI" in st["messages"][-1] and not list(tmp_path.glob("*.pdf"))
+    assert "did not answer the search" in st["messages"][-1] and not list(tmp_path.glob("*.pdf"))
 
 
 def test_a_download_that_fails_is_not_a_missing_document(tmp_path):
@@ -112,7 +112,7 @@ def test_a_register_that_never_moves_is_still_a_failed_search(tmp_path):
     st = {}
     pairs, _, clicks, steps = capture_sim.run(PREVIEW, ATT, tmp_path, st=st, lag=300)
     assert pairs == [] and "open_row" not in clicks and ("located", "failed") in steps
-    assert "did not show this PI" in st["messages"][-1]
+    assert "did not answer the search" in st["messages"][-1]
 
 
 def test_the_previous_pi_is_not_taken_for_the_searched_one():
