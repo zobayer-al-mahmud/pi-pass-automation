@@ -22,6 +22,12 @@ def production() -> bool:
     return os.environ.get("PIAUTO_PRODUCTION") == "1"
 
 
+def hub() -> bool:
+    """PIAUTO_HUB=1: the central panel on the server (deploy/server). It signs in and passes on, and has no workspace itself:
+    the Super Admin's is on a connected PC too, like that of every Admin."""
+    return os.environ.get("PIAUTO_HUB") == "1"
+
+
 def abspath(rel: str) -> str:
     return rel if os.path.isabs(rel) else os.path.join(ROOT, rel)
 

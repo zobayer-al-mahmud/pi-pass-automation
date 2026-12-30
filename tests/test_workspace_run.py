@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 
+import pytest
 from test_workspaces import _get, trio  # noqa: F401 - fixture
 
 DOCS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "real_pairs")
@@ -12,6 +13,7 @@ with open(os.path.join(DOCS, "truth.json"), encoding="utf-8") as _f:
 PI = "MT2304426"
 
 
+@pytest.mark.parametrize("trio", ["", "hub"], indirect=True)
 def test_a_run_of_one_admin(trio):
     url, jar, cap = trio.url, trio.jar, trio.at / "Zed" / "logs" / "erp_capture"
     cap.mkdir()

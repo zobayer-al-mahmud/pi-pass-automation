@@ -116,11 +116,16 @@ def real_run_only():
             abort(404)
 
 
-# Answered by this program itself. Everything else belongs to a workspace: the Super Admin's is on this PC, that of an
-# Admin on the Admin's own PC. What is not named here can never show one account the data of another.
+# Answered by this program itself. Everything else belongs to a workspace: the Super Admin's is on this PC (not on the
+# server, see cs.hub), that of an Admin on the Admin's own PC. What is not named here can never show one account the data of another.
 CENTRAL = {"static", "healthz", "login", "logout", "new_password", "index", "api_password", "api_accounts", "api_accounts_reset",
            "api_accounts_active", "api_accounts_delete", "api_accounts_ask", "api_accounts_refuse", "api_accounts_pair",
            "api_accounts_unpair", "api_workspace", "station_pair", "station_next", "station_reply", "station_package"}
+
+
+def _here(name) -> bool:
+    """This program itself keeps the workspace of this account: the Super Admin's, except on the server (PIAUTO_HUB)."""
+    return not cs.hub() and accounts.role(name) == accounts.SUPER
 
 
 def _workspace() -> str:
@@ -156,7 +161,7 @@ def own_workspace():
     viewing = target != account["username"]
     if viewing and change and not (request.endpoint == "api_jobs_control" and (request.get_json(silent=True) or {}) == {"command": "stop"}):
         return jsonify({"error": f"You are viewing the workspace of {target}. Only {target} can change something there."}), 403
-    if account["role"] == accounts.SUPER and not viewing:
+    if _here(target):
         return None                              # on this PC
     if request.endpoint is None:
         abort(404)
@@ -288,11 +293,11 @@ def logout():
 def index():
     user, target = session["user"], _workspace()
     boss = accounts.role(user) == accounts.SUPER
-    if not (boss and target == user) and not link.online(target):
+    if not _here(target) and not link.online(target):
         return render_template("station.html", user=user, target=target, viewing=target != user, minutes=accounts.PAIR_MINUTES,
                                pc=_linked_pc(target), package=os.path.exists(PACKAGE))
     return render_template("index.html", user=user, production=cs.production(), boss=boss, workspace=target,
-                           viewing=target != user, outdated=not (boss and target == user) and _outdated(target))
+                           viewing=target != user, outdated=not _here(target) and _outdated(target))
 
 
 # --- helpers -----------------------------------------------------------------
@@ -1565,9 +1570,10 @@ def _accounts_view():
     me = session["user"]
     rows = accounts.overview(me)
     for a in rows:
-        a["online"] = a["role"] == accounts.SUPER or bool(a["pc"]) and link.online(a["username"])
-        a["outdated"] = a["online"] and a["role"] != accounts.SUPER and _outdated(a["username"])
-        if a["role"] == accounts.SUPER:
+        here = _here(a["username"])
+        a["online"] = here or bool(a["pc"]) and link.online(a["username"])
+        a["outdated"] = a["online"] and not here and _outdated(a["username"])
+        if here:
             a["pc"] = desktop.pc()
     return jsonify({"me": me, "role": accounts.role(me), "accounts": rows, "requests": accounts.requests(me), "changes": accounts.changes(me)})
 
@@ -1678,7 +1684,7 @@ def api_workspace():
         else:
             return jsonify({"error": "This account does not exist."}), 404
     target = _workspace()
-    return jsonify({"workspace": target, "viewing": target != session["user"], "online": accounts.role(target) == accounts.SUPER or link.online(target)})
+    return jsonify({"workspace": target, "viewing": target != session["user"], "online": _here(target) or link.online(target)})
 
 
 def _station_account() -> str:
@@ -1747,8 +1753,9 @@ def main(argv=None):
     args = p.parse_args(argv)
     if cs.production():
         from waitress import serve
-        left = wk.clear_interrupted(older_than=60, every_run=True)
-        documents.start()
+        left = 0 if cs.hub() else wk.clear_interrupted(older_than=60, every_run=True)
+        if not cs.hub():
+            documents.start()
         print(f"[panel] production, http://{args.host}:{args.port}, {left} interrupted job(s) closed", flush=True)
         # Every open live view keeps one thread.
         # The user's own address comes from the server in front (deploy/), over the connection on this PC.

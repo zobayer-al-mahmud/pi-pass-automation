@@ -71,6 +71,8 @@ def _right(a: dict, password: str) -> bool:
 def _load() -> dict:
     with _lock:
         if not os.path.exists(ADMIN):
+            if cs.hub():                         # never a server on which admin / admin opens the door
+                raise RuntimeError("config/admin.yaml is missing on the server")
             salt = secrets.token_hex(8)
             data = {"secret_key": secrets.token_hex(16), "accounts": [
                 {"username": "admin", "salt": salt, "password_hash": _hash("admin", salt),   # DEFAULT
@@ -281,7 +283,7 @@ def pair_code(username) -> str:
     with _lock:
         data = _load()
         a = _need(data, username)
-        if a["role"] == SUPER:
+        if a["role"] == SUPER and not cs.hub():
             raise AccountError("The Super Admin's workspace is on this PC already.")
         code = "".join(secrets.choice("ABCDEFGHJKMNPQRSTUVWXYZ23456789") for _ in range(10))
         a["pair"] = {"code": _digest(code), "until": (datetime.now() + timedelta(minutes=PAIR_MINUTES)).isoformat()}
@@ -310,7 +312,7 @@ def pair(code, pc: str, username) -> tuple:
 def of_station(token) -> str:
     """The account whose PC this is, or ''. Nothing for a disabled or deleted account."""
     given = _digest(token) if isinstance(token, str) and token else ""
-    return next((a["username"] for a in _load()["accounts"] if a["active"] and a["role"] != SUPER
+    return next((a["username"] for a in _load()["accounts"] if a["active"] and (a["role"] != SUPER or cs.hub())
                  and hmac.compare_digest((a.get("station") or {}).get("token") or "-", given)), "")
 
 

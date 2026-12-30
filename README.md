@@ -159,10 +159,20 @@ another site, and stops sign-in attempts for 5 minutes after 10 wrong passwords 
 
 ### Production: the service and the address on the LAN
 
-The app needs a signed-in Windows desktop with the ERP (Safari, Java, Word), so it runs on the Windows PC. A Linux server on the LAN
-only gives it an address: nginx there passes the requests on through an SSH connection that the PC opens.
+The app needs a signed-in Windows desktop with the ERP (Safari, Java, Word), so the work is done on Windows PCs. The **central panel**
+is on a Linux server on the LAN, which is always on: it signs users in and passes their requests on to their own PC. It has no ERP, no
+PI, no document and no setting; those stay on the PCs. A PC that is off takes only its own workspace offline.
 
-- `piauto/service.py` keeps the panel (production mode, waitress, this PC only) and the SSH connection running and starts again
+- **On the server:** `~/piauto/central`, a service of one user (`systemctl --user status piauto-central`, `deploy/server/piauto-central.service`),
+  on 127.0.0.1:8751 behind nginx. `PIAUTO_HUB=1` makes it the central panel. The accounts are there: `config/admin.yaml`; back that up.
+- **After every change of the program:** `python deploy/station/build.py --server http://<server>:8750`, `python deploy/server/push.py`,
+  `deploy\autostart.ps1` on this PC, and the setup again on the other PCs. When the new program does not answer, `push.py` puts the one before back.
+- **The first time:** `push.py --lib <folder with the wheels> --no-start`, copy `config/admin.yaml` to the server,
+  `loginctl enable-linger` and `systemctl --user enable --now piauto-central` there; then connect the PC of the Super Admin like any other.
+- **Without the server's central panel** (as before 30 Dec 2026): stop it there, take `config/station.yaml` on the Super Admin's PC away and
+  run `deploy\autostart.ps1`. The PC is then the central panel again and gives nginx its address through an SSH connection (`config/service.yaml`).
+
+- `piauto/service.py` keeps the program on a PC running (production mode, waitress, this PC only) with its connection, and starts again
   whatever ends. The service itself is a scheduled task of the user (`deploy/autostart.ps1`): it runs while the user is signed in, and
   Windows starts it again within a minute, whatever ended it. Stop it with `deploy\autostart.ps1 -Remove` (`--stop` alone lasts a minute);
   its record is `logs/service.log`.
@@ -171,12 +181,12 @@ only gives it an address: nginx there passes the requests on through an SSH conn
   on that port and opens it for private networks, and for one more address if users come through a router; the other applications on the server are not touched.
   `sudo bash uninstall.sh [port]` takes it away again. The panel is then at `http://<server>:8750`.
 - The address is plain HTTP: passwords and documents cross the LAN unencrypted.
-- When the PC is off, asleep or nobody is signed in, the address shows *The automation PC is offline*. While the service runs, the PC
-  does not go to sleep by itself. Keep it plugged in with the lid open: a closed lid still puts it to sleep.
+- When a PC is off, asleep or nobody is signed in, its workspace says that the PC is not connected; the others go on. While the service
+  runs, the PC does not go to sleep by itself. Keep it plugged in with the lid open: a closed lid still puts it to sleep.
 
 ### One workspace per account, on the account's own PC
 
-The Super Admin's workspace is on the PC of the central panel. Every Admin has a complete copy of the program on the PC where that person uses
+The Super Admin's workspace is on the Super Admin's PC, in the project folder. Every Admin has a complete copy of the program on the PC where that person uses
 the ERP, with its own settings, rules, PI list, runs, reports, documents, ERP action log, switch and ERP window. Nothing of it is shared.
 
 - **Setup:** the Admin signs in to the central panel, downloads the setup file, runs `Setup.cmd` on the PC with the ERP and enters the code

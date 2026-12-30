@@ -1,0 +1,18 @@
+# The central panel on the server, as a service of one user: ~/.config/systemd/user/piauto-central.service (deploy/server/push.py)
+# nginx passes http://<server>:8750 on to 127.0.0.1:8751 (deploy/nginx-piauto.conf).
+[Unit]
+Description=P.I Pass Automation, central panel
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/piauto/central
+Environment=PIAUTO_HUB=1 PIAUTO_PRODUCTION=1 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=%h/piauto/central/lib
+ExecStart=/usr/bin/python3 -m piauto.web --host 127.0.0.1 --port 8751
+Restart=always
+RestartSec=3
+UMask=0077
+MemoryMax=1G
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

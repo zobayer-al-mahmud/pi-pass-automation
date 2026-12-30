@@ -124,6 +124,33 @@ def test_no_route_gives_an_admin_the_data_of_this_pc(boss, add, monkeypatch):
     assert "Connect your automation PC" in page and "Setup.cmd" in page
 
 
+def test_on_the_server_nobody_reaches_a_workspace_there(boss, add, monkeypatch):
+    """Not the Super Admin either: the server passes everything on to a connected PC."""
+    monkeypatch.setenv("PIAUTO_HUB", "1")
+    for name in list(server.app.view_functions):
+        if name not in server.CENTRAL:
+            monkeypatch.setitem(server.app.view_functions, name, lambda **k: pytest.fail("reached a workspace on the server"))
+    nobody = server.app.test_client()
+    for m, path in sorted(set(_routes())):
+        r = boss.open(path, method=m, json={} if m == "POST" else None)
+        assert r.status_code == 503 and "not connected" in r.json["error"], (m, path, r.status_code)
+    assert boss.get("/api/workspace").json == {"workspace": "admin", "viewing": False, "online": False}
+    me = boss.get("/api/accounts").json["accounts"][0]
+    assert (me["pc"], me["online"], me["outdated"]) == ("", False, False)
+    code = boss.post("/api/accounts/pair", json={}).json["code"]
+    token = nobody.post("/station/pair", json={"code": code, "account": "admin", "pc": "BOSS-PC"}).json["token"]
+    assert accounts.of_station(token) == "admin" and boss.get("/api/accounts").json["accounts"][0]["pc"] == "BOSS-PC"
+    monkeypatch.delenv("PIAUTO_HUB")                                        # back on a PC: the Super Admin's workspace is here
+    assert accounts.of_station(token) == "" and boss.post("/api/accounts/pair", json={}).status_code == 400
+
+
+def test_on_the_server_there_is_no_first_password(monkeypatch):
+    monkeypatch.setenv("PIAUTO_HUB", "1")
+    with pytest.raises(RuntimeError):
+        accounts.sign_in("admin", "admin")
+    assert not os.path.exists(accounts.ADMIN)
+
+
 def test_a_route_that_is_new_is_not_central_by_accident():
     """Whoever adds a route has to decide. Central ones show no workspace data."""
     central = {r.endpoint for r in server.app.url_map.iter_rules()} & server.CENTRAL
@@ -340,8 +367,10 @@ def _get(url, path, cookie="", body=None, **headers):
 
 
 @pytest.fixture
-def trio(tmp_path):
-    """The central panel and the PCs of Zed and Amy, each started as on a PC of its own."""
+def trio(tmp_path, request):
+    """The central panel and the PCs of Zed and Amy, each started as on a PC of its own. With "hub" the central panel was moved
+    to the server: it has no workspace, and the Super Admin has a connected PC too."""
+    hub = getattr(request, "param", "") == "hub"
     import socket
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
@@ -370,18 +399,26 @@ def trio(tmp_path):
         assert s == 200
         return cookie
     try:
-        for name in ("central", "Zed", "Amy"):
+        for name in ("central", "Zed", "Amy") + ("admin",) * hub:
             (tmp_path / name).mkdir()
             _folder(tmp_path / name)
         start(tmp_path / "central", "piauto.web", "--port", str(port), PIAUTO_PRODUCTION="1")
         until(lambda: _get(url, "/healthz")[0] == 200)
         boss = sign_in("admin", "admin")
         _, _, boss = _get(url, "/api/account/password", boss, {"new_password": "boss-own"})
-        jar = {}
-        for name in ("Zed", "Amy"):
-            assert _get(url, "/api/accounts", boss, {"username": name, "password": "first-pw"})[0] == 200
-            c = sign_in(name, "first-pw")
-            _, _, jar[name] = _get(url, "/api/account/password", c, {"new_password": name + "-own"})
+        jar = {"admin": boss}
+        if hub:                                                          # the accounts move with their file, open sessions too
+            old = programs.pop()
+            old.kill()
+            old.wait(20)
+            start(tmp_path / "central", "piauto.web", "--port", str(port), PIAUTO_PRODUCTION="1", PIAUTO_HUB="1")
+            until(lambda: _get(url, "/healthz")[0] == 200)
+            assert _get(url, "/api/pis/list", boss)[0] == 503 and b"Connect your automation PC" in _get(url, "/", boss)[1]
+        for name in ("Zed", "Amy") + ("admin",) * hub:
+            if name != "admin":
+                assert _get(url, "/api/accounts", boss, {"username": name, "password": "first-pw"})[0] == 200
+                c = sign_in(name, "first-pw")
+                _, _, jar[name] = _get(url, "/api/account/password", c, {"new_password": name + "-own"})
             code = _get(url, "/api/accounts/pair", jar[name], {})[1]["code"]
             at = tmp_path / name
             done = subprocess.run([sys.executable, "-m", "piauto.station", "--pair", code, "--account", name, "--server", url], cwd=at,
@@ -396,23 +433,23 @@ def trio(tmp_path):
                 assert _get(f"http://127.0.0.1:{local}", "/api/status", **h)[0] == 403
             assert _get(f"http://127.0.0.1:{local}", "/api/accounts", **{"X-Piauto-Secret": "secret-" + name})[0] == 404
             until(lambda: _get(url, "/api/workspace", jar[name])[1]["online"])
-        jar["admin"] = boss
-        yield types.SimpleNamespace(url=url, jar=jar, programs=programs, until=until, at=tmp_path)
+        yield types.SimpleNamespace(url=url, jar=jar, programs=programs, until=until, at=tmp_path, own="admin" if hub else "central")
     finally:
         for p in programs:
             p.kill()
             p.wait(20)
 
 
+@pytest.mark.parametrize("trio", ["", "hub"], indirect=True)
 def test_two_admins_on_two_pcs_share_nothing(trio):
     from piauto.erp import grid
     url, jar, programs, until, tmp_path = trio.url, trio.jar, trio.programs, trio.until, trio.at
     boss = jar["admin"]
     # every workspace gets data of its own
-    for name in ("central", "Zed", "Amy"):
+    for name in {"central", "Zed", "Amy", trio.own}:
         rows = [grid.PIRecord(id="pi1", pi_number=f"PI-OF-{name}", row_index=0).to_dict()]
         (tmp_path / name / "logs" / "pi_list.json").write_text(json.dumps(rows), encoding="utf-8")
-    for user, folder in (("admin", "central"), ("Zed", "Zed"), ("Amy", "Amy")):
+    for user, folder in (("admin", trio.own), ("Zed", "Zed"), ("Amy", "Amy")):
         c = jar[user]
         assert [r["pi_number"] for r in _get(url, "/api/pis/list", c)[1]["records"]] == [f"PI-OF-{folder}"]
         assert _get(url, "/", c)[0] == 200
