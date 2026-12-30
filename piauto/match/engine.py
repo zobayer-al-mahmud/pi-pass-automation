@@ -13,6 +13,7 @@ from typing import Optional
 
 import yaml
 
+from ..home import HOME
 from ..models import PIDocument, LineItem, MatchResult, FieldResult, PIType
 from ..parse import normalize as N
 from ..parse.table_lines import fabric_specs
@@ -20,7 +21,7 @@ from . import certain, remark
 from . import charges
 from .mathcheck import validate_math, apply_rescue
 
-_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "config", "checklist.yaml")
+_CONFIG_PATH = os.path.join(HOME, "config", "checklist.yaml")
 
 
 def load_config(path: str = None) -> dict:

@@ -31,6 +31,7 @@ from flask.sessions import SecureCookieSessionInterface
 from . import accounts
 from . import config_store as cs
 from . import link
+from . import spaces
 from ..erp.fixture_driver import FixtureERPDriver
 from ..runner import run_once
 from ..runlog import RunLog
@@ -46,6 +47,8 @@ from .. import documents
 from .. import desktop
 from .. import filestore
 from .. import station
+from .. import sync
+from ..home import PROGRAM, remote
 from ..erp import grid
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
@@ -120,7 +123,10 @@ def real_run_only():
 # server, see cs.hub), that of an Admin on the Admin's own PC. What is not named here can never show one account the data of another.
 CENTRAL = {"static", "healthz", "login", "logout", "new_password", "index", "api_password", "api_accounts", "api_accounts_reset",
            "api_accounts_active", "api_accounts_delete", "api_accounts_ask", "api_accounts_refuse", "api_accounts_pair",
-           "api_accounts_unpair", "api_workspace", "station_pair", "station_next", "station_reply", "station_package"}
+           "api_accounts_unpair", "api_accounts_worker", "api_workspace", "station_pair", "station_next", "station_reply", "station_package",
+           "worker_next", "worker_file", "worker_sync", "worker_answer", "worker_move"}
+# Asked by the central panel itself of a workspace on the server, never passed on for a user.
+INNER = {"ws_begin", "ws_file", "ws_sync", "ws_lost"}
 
 
 def _here(name) -> bool:
@@ -144,11 +150,13 @@ def own_workspace():
         if not hmac.compare_digest(request.headers.get(station.SECRET_HEADER, "").encode(), STATION.encode()):
             say = "Open the panel at " + os.environ.get("PIAUTO_CENTRAL", "its central address")
             return (jsonify({"error": say}), 403) if request.path.startswith("/api/") else (say, 403, {"Content-Type": "text/plain"})
-        if request.endpoint in CENTRAL:
+        if request.endpoint in CENTRAL or (request.endpoint in INNER and not remote()):
             abort(404)
         g.station_user = {"username": request.headers.get(station.USER_HEADER) or "", "active": True}
         session["user"] = g.station_user["username"]
         return None
+    if request.endpoint in INNER:
+        abort(404)
     if request.endpoint in CENTRAL:
         return None
     account = accounts.signed_in(session.get("user"), session.get("mark"))
@@ -166,6 +174,11 @@ def own_workspace():
     if request.endpoint is None:
         abort(404)
     who = account["username"], session.get("mark")
+    if spaces.has(target):
+        if request.endpoint == "api_pc_check":
+            return _look(target)
+        return spaces.forward(target, request, user=account["username"], viewing=viewing,
+                              still=lambda: bool(accounts.signed_in(*who)) and (not viewing or bool(accounts.role(target))))
     return link.forward(target, request, user=account["username"], viewing=viewing,
                         still=lambda: bool(accounts.signed_in(*who)) and (not viewing or bool(accounts.role(target))))
 
@@ -293,11 +306,12 @@ def logout():
 def index():
     user, target = session["user"], _workspace()
     boss = accounts.role(user) == accounts.SUPER
-    if not _here(target) and not link.online(target):
+    if not _here(target) and not spaces.has(target) and not link.online(target):
         return render_template("station.html", user=user, target=target, viewing=target != user, minutes=accounts.PAIR_MINUTES,
                                pc=_linked_pc(target), package=os.path.exists(PACKAGE))
     return render_template("index.html", user=user, production=cs.production(), boss=boss, workspace=target,
-                           viewing=target != user, outdated=not _here(target) and _outdated(target))
+                           viewing=target != user, outdated=not _here(target) and not spaces.has(target) and _outdated(target),
+                           shared=spaces.has(target))
 
 
 # --- helpers -----------------------------------------------------------------
@@ -542,6 +556,8 @@ def api_erp_start():
     The login runs in a detached process on this (interactive, unlocked) desktop. The password is
     read from Windows Credential Manager by the driver — never handled here.
     """
+    if remote():
+        return jsonify({"error": ON_THE_WORKER}), 409
     body = request.json or {}
     open_only = bool(body.get("open_only", False))
     script = os.path.join(cs.ROOT, "erp_autostart.py")
@@ -572,6 +588,8 @@ def api_erp_autorun():
     {simulate, skip_login, open_only, max_pis}. The password is never handled here — the
     desktop driver reads it from Windows Credential Manager inside the detached process.
     """
+    if remote():
+        return jsonify({"error": ON_THE_WORKER}), 409
     body = request.json or {}
     script = os.path.join(cs.ROOT, "autorun.py")
     if not os.path.exists(script):
@@ -651,6 +669,21 @@ def api_erp_autorun_status():
 # =====================================================================================
 # Bulk selection / live dashboard / live logs  (thin client to the worker)
 # =====================================================================================
+ON_THE_WORKER = "The ERP is opened and signed in to on the automation PC itself."
+
+
+def _there() -> dict:
+    """On the server: what the central panel knows about the worker right now, sent along with every request."""
+    try:
+        return json.loads(base64.b64decode(request.headers.get(spaces.INFO_HEADER) or "e30="))
+    except ValueError:
+        return {}
+
+
+NOBODY = ("The automation PC is offline. A Pass or Send Back is not kept for later, so that nothing is done in the ERP unnoticed. "
+          "Nothing was done; confirm it again when the PC is back.")
+
+
 def _worker_alive() -> bool:
     return wk.worker_status().get("state") in ("idle", "busy")
 
@@ -662,6 +695,8 @@ def _launch_worker():
 def _refresh_worker() -> bool:
     """Before a job is queued: end a worker that was started before the program was last changed, so
     the job runs on the current version. Only an idle one with nothing waiting, never a run."""
+    if remote():                                      # the worker is another PC and sees to itself
+        return True
     st = wk.worker_status()
     if (st.get("state") != "idle" or st.get("pid") == os.getpid() or st.get("code") == wk.code_stamp()
             or wk.read_running() or wk.list_queue()):
@@ -681,6 +716,9 @@ def _kick_worker(simulate: bool, settings: dict) -> str:
     """Make sure *something* drains the queue. A live run must execute OUTSIDE this panel's sandbox
     (so the Java ERP can be driven), so route it through a detached process; a fixture/simulate run
     has no browser and runs fine in a background thread here."""
+    if remote():
+        w = _there()
+        return w.get("blocked") or ("waiting for the run before it" if w.get("busy") else f"sent to {w.get('pc')}")
     if _worker_alive():
         return "worker daemon running"
     driver = (settings.get("run", {}) or {}).get("erp_driver", "fixture")
@@ -1040,6 +1078,8 @@ def api_actions_confirm():
     if (any(i.get("action") != actions.REVIEW for i in items)
             and (cs.get_settings().get("run", {}) or {}).get("erp_driver") != "desktop"):
         return jsonify({"error": "The live ERP is not selected in Settings."}), 409
+    if remote() and not _there().get("online") and any(i.get("action") != actions.REVIEW for i in items):
+        return jsonify({"error": NOBODY}), 409
     wk.clear_interrupted()
     with _RETRY_LOCK:                                # two clicks at once must queue one job
         try:
@@ -1104,6 +1144,8 @@ def api_actions_retry():
     exec_id, index = str(body.get("exec_id") or ""), body.get("index")
     if (cs.get_settings().get("run", {}) or {}).get("erp_driver") != "desktop":
         return jsonify({"error": "The live ERP is not selected in Settings."}), 409
+    if remote() and not _there().get("online"):
+        return jsonify({"error": NOBODY}), 409
     wk.clear_interrupted()
     with _RETRY_LOCK:                                # two clicks at once must queue one retry
         try:
@@ -1182,6 +1224,12 @@ def _stop_run(run) -> dict:
     state = _wait_state(run, lambda st: st not in ("running", "paused", None))
     if state not in ("running", "paused", None):
         return {"state": state, "terminated": 0}
+    if remote():                                       # the worker lets go by itself within a second or two
+        state = _wait_state(run, lambda st: st not in ("running", "paused", None), 6.0)
+        if state in ("running", "paused", None) and not _there().get("online"):
+            wk.give_up(run["job_id"], "Stopped by user while the automation PC could not be reached. Check its last PI in the ERP")
+            state = "stopped"
+        return {"state": state, "terminated": 0}
     status = wk.worker_status()
     pid = status.get("pid")
     if pid == os.getpid():                             # a re-check of saved files inside this panel
@@ -1213,7 +1261,7 @@ def _stop_run(run) -> dict:
 @app.route("/api/worker/status")
 @login_required
 def api_worker_status():
-    return jsonify({"worker": wk.worker_status(), "queue": wk.list_queue(),
+    return jsonify({"dispatch": _there() if remote() else None, "worker": wk.worker_status(), "queue": wk.list_queue(),
                     "running": wk.read_running(), "control": wk.read_control()})
 
 
@@ -1509,6 +1557,12 @@ def api_status():
 @login_required
 def api_pc():
     """The PC on which this workspace's automation works, and what keeps it from working. Only reads."""
+    if remote():
+        w = _there()
+        out = {"erp": False, "say": [], "trouble": "", **(w.get("report") or {}), "pc": w.get("pc") or "the automation PC", "erp_user": w.get("erp_user")}
+        if w.get("blocked"):
+            out.update(ready=False, say=[w["blocked"]] + [s for s in out["say"] if s != w["blocked"]])
+        return jsonify(out if w.get("online") else {**out, "erp": False, "ready": False, "say": [w.get("blocked") or "The automation PC is offline."]})
     return jsonify(desktop.report())
 
 
@@ -1571,11 +1625,14 @@ def _accounts_view():
     rows = accounts.overview(me)
     for a in rows:
         here = _here(a["username"])
-        a["online"] = here or bool(a["pc"]) and link.online(a["username"])
-        a["outdated"] = a["online"] and not here and _outdated(a["username"])
+        a["server"] = spaces.has(a["username"])
+        a["online"] = here or a["server"] or bool(a["pc"]) and link.online(a["username"])
+        a["outdated"] = a["online"] and not here and not a["server"] and _outdated(a["username"])
         if here:
             a["pc"] = desktop.pc()
-    return jsonify({"me": me, "role": accounts.role(me), "accounts": rows, "requests": accounts.requests(me), "changes": accounts.changes(me)})
+    boss = accounts.role(me) == accounts.SUPER and cs.hub()
+    return jsonify({"me": me, "role": accounts.role(me), "worker": {"pc": accounts.worker_pc(), "online": spaces.online(), "outdated": spaces.outdated(),
+                                                                    "erp_user": spaces._worker.get("erp_user") or ""} if boss else None, "accounts": rows, "requests": accounts.requests(me), "changes": accounts.changes(me)})
 
 
 @app.route("/api/account/password", methods=["POST"])
@@ -1592,6 +1649,8 @@ def api_accounts():
     if request.method == "POST":
         body = _json_body()
         accounts.create(body.get("username"), body.get("password"), session["user"], body.get("role", accounts.ADMIN_ROLE))
+        if cs.hub():                             # sign in and work: nothing is installed on the user's own PC
+            spaces.create(str(body.get("username")).strip(), str(body.get("erp_user") or ""))
     return _accounts_view()
 
 
@@ -1657,7 +1716,7 @@ def api_accounts_unpair():
 
 
 # --- workspaces: one per account, on the account's own PC ------------------------------------
-PACKAGE = os.path.join(cs.ROOT, "dist", "PI-Pass-Automation-setup.zip")
+PACKAGE = os.path.join(PROGRAM, "dist", "PI-Pass-Automation-setup.zip")
 VERSION = station.version()
 
 
@@ -1684,7 +1743,7 @@ def api_workspace():
         else:
             return jsonify({"error": "This account does not exist."}), 404
     target = _workspace()
-    return jsonify({"workspace": target, "viewing": target != session["user"], "online": _here(target) or link.online(target)})
+    return jsonify({"workspace": target, "viewing": target != session["user"], "online": _here(target) or spaces.has(target) or link.online(target)})
 
 
 def _station_account() -> str:
@@ -1702,7 +1761,7 @@ def station_pair():
     if _too_many(who):
         return jsonify({"error": "Too many wrong codes. Wait 5 minutes and try again."}), 429
     body = _json_body()
-    pc = re.sub(r"[^A-Za-z0-9._-]", "", str(body.get("pc") or ""))[:40] or "PC"
+    pc = re.sub(r"[^A-Za-z0-9._-]", "", str(body.get("pc") or ""))[:40] or "PC"          # of a user, or the worker
     try:
         name, token = accounts.pair(body.get("code"), pc, body.get("account"))
     except accounts.AccountError:
@@ -1734,6 +1793,149 @@ def station_reply(rid):
         abort(400)
     ok = link.push(name, rid, seq, head, request.get_data(), request.args.get("last") == "1")
     return ("", 200) if ok else ("", 410)
+
+
+# --- the worker: the PC that does the ERP work of all workspaces on the server ----------------------------
+def _look(target):
+    """The page asks for a look at the ERP window. Only between two runs."""
+    w = spaces.status(target)
+    if w["busy"]:
+        return jsonify({"error": "A run is going on. Check the PC when it has finished."}), 409
+    got = spaces.command("look") if w["online"] else {}
+    return jsonify(got or {"pc": w["pc"] or "the automation PC", "erp": False, "ready": False, "say": [w["blocked"] or "The automation PC did not answer."]})
+
+
+def _is_worker():
+    kind, _, token = request.headers.get("Authorization", "").partition(" ")
+    if not cs.hub() or kind != "Bearer" or not accounts.is_worker(token):
+        abort(401)
+
+
+@app.errorhandler(LookupError)
+def not_this_one(e):
+    if isinstance(e, KeyError) or not request.path.startswith(("/worker/", "/ws/")):
+        raise e
+    return jsonify({"error": str(e)}), 410
+
+
+@app.route("/api/accounts/worker", methods=["POST"])
+@login_required
+def api_accounts_worker():
+    """A code to connect the automation worker with. Only for the Super Admin."""
+    _json_body()
+    return jsonify({"code": accounts.worker_code(session["user"]), "minutes": accounts.PAIR_MINUTES})
+
+
+@app.route("/worker/next", methods=["POST"])
+def worker_next():
+    _is_worker()
+    return jsonify(spaces.next_job(_json_body()))
+
+
+@app.route("/worker/file")
+def worker_file():
+    _is_worker()
+    status, data = spaces.file(request.args.get("account"), request.args.get("name"))
+    return Response(data, status=status, mimetype="application/octet-stream")
+
+
+@app.route("/worker/sync", methods=["POST"])
+def worker_sync():
+    _is_worker()
+    return jsonify(spaces.synced(_json_body()))
+
+
+@app.route("/worker/move", methods=["POST"])
+def worker_move():
+    """The workspace of an account, from the PC it was on until now (move_in.py)."""
+    from .. import move_in
+    _is_worker()
+    msg = _json_body()
+    name = next((a["username"] for a in accounts.overview() if a["username"].lower() == str(msg.get("account")).lower()), None)
+    if not name:
+        raise LookupError("this account does not exist")
+    try:
+        return jsonify(move_in.receive(spaces.folder(name), msg))
+    except (KeyError, TypeError, ValueError):
+        abort(400)
+
+
+@app.route("/worker/answer", methods=["POST"])
+def worker_answer():
+    _is_worker()
+    body = _json_body()
+    spaces.answered(body.get("id"), body.get("answer"))
+    return jsonify({"ok": True})
+
+
+# --- inside a workspace on the server ----------------------------------------------------------------------
+@app.route("/ws/begin", methods=["POST"])
+def ws_begin():
+    """The worker takes this job: it is in progress from now on. Asked again for the same job, the answer is the same."""
+    job_id, run = str(_json_body().get("job_id")), wk.read_running()
+    path = os.path.join(wk.QUEUE_DIR, os.path.basename(job_id) + ".json")
+    job = wk._read_json(path) or (run if run and run.get("job_id") == job_id else None)
+    if not job:
+        raise LookupError("this job is not waiting any more")
+    wk.clear_control()
+    wk._atomic_write(wk.RUNNING, job)
+    if os.path.exists(path):
+        os.remove(path)
+    sync.begin(job_id)
+    return jsonify({"job": job, "manifest": sync.manifest()})
+
+
+@app.route("/ws/file")
+def ws_file():
+    try:
+        path = sync.place(cs.ROOT, request.args.get("name"), sync.DOWN)
+        with open(path, "rb") as f:
+            return Response(f.read(), mimetype="application/octet-stream")
+    except (OSError, ValueError):
+        abort(404)
+
+
+@app.route("/ws/sync", methods=["POST"])
+def ws_sync():
+    msg = _json_body()
+    try:
+        out = sync.accept(msg)
+    except (KeyError, TypeError, ValueError):
+        abort(400)
+    run = wk.read_running() or {}
+    wk._atomic_write(wk.WORKER, {"state": "idle" if msg.get("final") else "busy", "pid": None, "current_job": None if msg.get("final") else msg.get("job_id"),
+                                 "current_exec": None if msg.get("final") else run.get("exec_id"), "pc": (msg.get("about") or {}).get("pc"),
+                                 "last_beat": time.strftime("%Y-%m-%dT%H:%M:%S")})
+    ours = run.get("job_id") == msg.get("job_id")
+    if msg.get("final") and ours:
+        wk.give_up(msg["job_id"]) if not os.path.exists(os.path.join(wk.DONE_DIR, os.path.basename(msg["job_id"]) + ".json")) else None
+        for p in (wk.RUNNING, wk.CONTROL):
+            if os.path.exists(p):
+                os.remove(p)
+    control = wk._read_json(wk.CONTROL) if ours else {"command": "stop", "ts": "given up"}
+    try:
+        with open(actions.CONFIG, encoding="utf-8") as f:
+            switch = f.read()
+    except OSError:
+        switch = ""
+    return jsonify({**out, "control": control, "switch": switch})
+
+
+@app.route("/ws/lost", methods=["POST"])
+def ws_lost():
+    body = _json_body()
+    return jsonify({"ok": wk.give_up(str(body.get("job_id")), str(body.get("why") or ""))})
+
+
+@app.route("/api/jobs/cancel", methods=["POST"])
+@login_required
+def api_jobs_cancel():
+    """Take a job that has not started out of the queue: {"job_id"}."""
+    job_id = str((request.get_json(silent=True) or {}).get("job_id") or "")
+    if not any(j.get("job_id") == job_id for j in wk.list_queue()):
+        return jsonify({"error": "This run is not waiting any more."}), 409
+    wk.give_up(job_id, "Cancelled before it started")
+    return jsonify({"ok": True})
 
 
 @app.route("/station/package")

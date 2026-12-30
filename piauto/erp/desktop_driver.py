@@ -129,8 +129,8 @@ class DesktopERPDriver(ERPDriver):
         try:
             import os
             import pyautogui
-            root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-            d = os.path.join(root, "logs", "autorun_shots")
+            from ..home import HOME
+            d = os.path.join(HOME, "logs", "autorun_shots")
             os.makedirs(d, exist_ok=True)
             pyautogui.screenshot().save(os.path.join(d, name))
         except Exception:

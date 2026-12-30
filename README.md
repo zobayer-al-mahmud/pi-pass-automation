@@ -184,6 +184,25 @@ PI, no document and no setting; those stay on the PCs. A PC that is off takes on
 - When a PC is off, asleep or nobody is signed in, its workspace says that the PC is not connected; the others go on. While the service
   runs, the PC does not go to sleep by itself. Keep it plugged in with the lid open: a closed lid still puts it to sleep.
 
+### Workspaces on the server, one worker for all
+
+Users only sign in, from any PC of the office LAN. Every account has a folder on the server, `~/piauto/central/workspaces/<account>`, with
+its own settings, switch, PI list, queue, runs, reports, documents and ERP action log. The ERP work is done by one always-on Windows PC,
+the **worker**. Runs of all accounts wait in one queue and are done one after the other.
+
+- **Server:** `piauto/web/spaces.py` starts one inner panel per workspace (this program with `PIAUTO_HOME`, `PIAUTO_REMOTE=1`) and hands out
+  jobs. A job is only handed out while the ERP on the worker is signed in as the ERP user of that account (*Settings*).
+- **Worker:** `piauto/agent.py`, started by `piauto.service` when `config/worker.yaml` exists. It asks for a job, gets the files of that workspace
+  (`piauto/sync.py`), runs the usual `piauto.worker` in `accounts/<name>` and sends every event, report and document back within about a second.
+- **When something ends:** the server's queue survives a restart. The agent takes a run up again after its own restart. Without the server for
+  8 seconds the run pauses, and goes on by itself when the server is back. A job that was started is never started a second time.
+- **Pass and Send Back** are refused while the worker is offline, and dropped when they were not started within 15 minutes.
+- **Setup of the worker, once and after every program change:** unpack the setup file there, open `Worker-Setup.cmd`, enter the code from *Accounts >
+  Connect a PC*. Workspaces that were on that PC are copied to the server and compared (`piauto/move_in.py`); the switch is OFF after that.
+- **Backup:** `~/piauto/central/config` and `~/piauto/central/workspaces`.
+
+An account without a folder on the server still works as described next.
+
 ### One workspace per account, on the account's own PC
 
 The Super Admin's workspace is on the Super Admin's PC, in the project folder. Every Admin has a complete copy of the program on the PC where that person uses

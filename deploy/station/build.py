@@ -76,7 +76,7 @@ def build(server: str, out: str = OUT) -> str:
             z.write(os.path.join(ROOT, name), "app/" + name.replace("config/", "defaults/"))
         z.writestr("app/defaults/settings.yaml", settings())
         z.writestr("server.txt", server)
-        for name in ("Setup.cmd", "setup.ps1"):
+        for name in ("Setup.cmd", "setup.ps1", "Worker-Setup.cmd", "worker.ps1"):
             z.write(os.path.join(here, name), name)
         for path, name in (*python_files(), *tesseract_files()):
             z.write(path, name)

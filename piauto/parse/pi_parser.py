@@ -14,6 +14,7 @@ import re
 from dataclasses import replace
 from typing import Optional
 
+from ..home import HOME
 from ..models import PIDocument, LineItem, PIType
 from ..extract import router
 from . import normalize as N
@@ -31,7 +32,7 @@ _DEFAULT_SUPPLIER_PROFILES = [
     {"match": r"UNIGLORY", "name": "Uniglory Packaging Industries Ltd.", "rate_basis": 1},
 ]
 
-_SUPPLIERS_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "config", "suppliers.yaml")
+_SUPPLIERS_PATH = os.path.join(HOME, "config", "suppliers.yaml")
 
 
 def load_supplier_profiles():

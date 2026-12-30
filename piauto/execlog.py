@@ -24,9 +24,11 @@ import threading
 import time
 from datetime import datetime
 
+from .home import HOME
+
 # Project root = the parent of the piauto package (e.g. D:\APPA), so paths are stable wherever
 # the process is launched from (the detached worker's CWD is not always the project root).
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = HOME
 EXEC_ROOT = os.path.join(ROOT, "logs", "executions")
 INDEX = os.path.join(EXEC_ROOT, "index.jsonl")
 

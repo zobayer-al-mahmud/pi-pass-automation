@@ -20,6 +20,7 @@ import os
 import re
 
 from .. import capmanifest, control, desktop
+from ..home import HOME
 from . import view
 from ..control import clock as time          # every wait can be paused or stopped
 
@@ -148,7 +149,7 @@ def _noop(**_):
 
 
 def _shots_dir(shots_dir=None):
-    d = shots_dir or os.path.join("logs", "autorun_shots")
+    d = shots_dir or os.path.join(HOME, "logs", "autorun_shots")
     os.makedirs(d, exist_ok=True)
     return d
 

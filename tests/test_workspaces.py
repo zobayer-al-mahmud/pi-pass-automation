@@ -104,7 +104,7 @@ def test_an_asked_for_account_exists_only_when_approved(boss, add):
 # --- nothing of this PC for an Admin ---------------------------------------------------------------------
 def _routes():
     for rule in server.app.url_map.iter_rules():
-        if rule.endpoint not in server.CENTRAL:
+        if rule.endpoint not in server.CENTRAL | server.INNER:
             path = re.sub(r"<int:\w+>", "0", rule.rule)
             path = re.sub(r"<\w+>", "exec-1", path)
             for m in rule.methods - {"HEAD", "OPTIONS"}:
@@ -131,6 +131,9 @@ def test_on_the_server_nobody_reaches_a_workspace_there(boss, add, monkeypatch):
         if name not in server.CENTRAL:
             monkeypatch.setitem(server.app.view_functions, name, lambda **k: pytest.fail("reached a workspace on the server"))
     nobody = server.app.test_client()
+    for rule in server.app.url_map.iter_rules():
+        if rule.endpoint in server.INNER:                                  # asked by the panel itself only, for nobody else
+            assert boss.open(rule.rule, method="GET" if "GET" in rule.methods else "POST", json={}).status_code == 404
     for m, path in sorted(set(_routes())):
         r = boss.open(path, method=m, json={} if m == "POST" else None)
         assert r.status_code == 503 and "not connected" in r.json["error"], (m, path, r.status_code)
@@ -349,7 +352,7 @@ def _folder(at):
     shutil.copytree(os.path.join(ROOT, "piauto"), at / "piauto", ignore=shutil.ignore_patterns("__pycache__"))
     (at / "logs").mkdir()
     (at / "config").mkdir()
-    for f in ("checklist.yaml", "suppliers.yaml"):
+    for f in ("checklist.yaml", "suppliers.yaml", "settings.example.yaml"):
         shutil.copy(os.path.join(ROOT, "config", f), at / "config" / f)
     (at / "config" / "settings.yaml").write_text("run: {erp_driver: fixture, submitted_by: ''}\nerp: {}\n", encoding="utf-8")
 
@@ -417,6 +420,7 @@ def trio(tmp_path, request):
         for name in ("Zed", "Amy") + ("admin",) * hub:
             if name != "admin":
                 assert _get(url, "/api/accounts", boss, {"username": name, "password": "first-pw"})[0] == 200
+                shutil.rmtree(tmp_path / "central" / "workspaces" / name.lower(), ignore_errors=True)    # not moved to the server yet
                 c = sign_in(name, "first-pw")
                 _, _, jar[name] = _get(url, "/api/account/password", c, {"new_password": name + "-own"})
             code = _get(url, "/api/accounts/pair", jar[name], {})[1]["code"]

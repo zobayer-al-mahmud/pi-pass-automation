@@ -11,7 +11,7 @@ ExecStart=/usr/bin/python3 -m piauto.web --host 127.0.0.1 --port 8751
 Restart=always
 RestartSec=3
 UMask=0077
-MemoryMax=1G
+MemoryMax=2G
 NoNewPrivileges=yes
 
 [Install]

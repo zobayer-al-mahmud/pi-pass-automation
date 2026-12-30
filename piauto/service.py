@@ -8,7 +8,7 @@ passes the users' requests on. Whatever ends is started again. It needs a signed
 because the ERP is worked with the mouse and keyboard. While it runs, Windows does not go to sleep by itself:
 the other users' requests are no mouse or keyboard input, and a sleeping PC is offline for all of them. The connection is described in config/service.yaml (see
 config/service.example.yaml); without that file only the panel on this PC runs. On the PC of an Admin
-config/station.yaml takes its place: that PC asks the central panel for its user's requests (piauto/station.py). Record: logs/service.log.
+config/station.yaml takes its place, on the worker of the server config/worker.yaml (piauto/agent.py): that PC asks the central panel for its user's requests (piauto/station.py). Record: logs/service.log.
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ import urllib.request
 
 import yaml
 
-from . import station
+from . import agent, station
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CONFIG = os.path.join(ROOT, "config", "service.yaml")
@@ -170,6 +170,8 @@ def _children() -> list:
     out = [Child("panel", [python, "-m", "piauto.web", "--host", "127.0.0.1", "--port", str(PORT)],
                  {**os.environ, "PIAUTO_PRODUCTION": "1", "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"})]
     try:
+        if agent.config():                       # the worker: it needs no panel of its own
+            return [Child("agent", [python, "-m", "piauto.agent"], {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"})]
         cfg = station.config()
         if cfg:                                  # the PC of an Admin: no accounts here, only the central panel is answered
             env = {**out[0].env, "PIAUTO_STATION_SECRET": secrets.token_urlsafe(32), "PIAUTO_CENTRAL": cfg["server"]}
@@ -221,7 +223,7 @@ def run() -> int:
             for c in children:
                 c.tend(now)
             if now - checked >= CHECK_SECONDS:
-                silent = 0 if children[0].p is None or answers(children[0].port) else silent + 1
+                silent = 0 if children[0].p is None or children[0].name != "panel" or answers(children[0].port) else silent + 1
                 checked = time.monotonic()
                 if silent >= FAILS:
                     log.error("the panel does not answer; it is started again")

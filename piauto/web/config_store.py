@@ -10,8 +10,9 @@ import os
 import yaml
 
 from .. import execlog
+from ..home import HOME
 
-ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+ROOT = HOME
 CONFIG_DIR = os.path.join(ROOT, "config")
 
 CHECKLIST = os.path.join(CONFIG_DIR, "checklist.yaml")

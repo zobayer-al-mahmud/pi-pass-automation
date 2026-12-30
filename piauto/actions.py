@@ -26,6 +26,7 @@ from datetime import datetime, timedelta
 import yaml
 
 from . import execlog
+from .home import remote
 from .match import remark as remarks
 from .match.remark import plain as _plain, typed
 from .parse.normalize import normalize_pi_number as norm
@@ -337,6 +338,8 @@ def _second_look(p: dict, cap_dir: str) -> tuple:
     preview, attachment = (_saved(p, side, cap_dir) for side in ("preview", "attachment"))
     if not preview or not attachment:
         return no(NOT_FOUND)
+    if remote() and attachment.lower().endswith((".doc", ".rtf")):
+        return no(NOT_FOUND)                     # Word reads these, on the worker; here what it recorded is used
     try:
         erp = parse_pi_file(preview, source="erp")
         kind = _detect_type(erp)

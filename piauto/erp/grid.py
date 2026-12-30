@@ -25,7 +25,9 @@ import re
 from dataclasses import dataclass, asdict
 from typing import Optional
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from ..home import HOME
+
+ROOT = HOME
 CAP_DIR = os.path.join(ROOT, "logs", "erp_capture")
 PI_LIST_FIXTURE = os.path.join(ROOT, "data", "fixtures", "pi_list.json")
 PI_LIST_CACHE = os.path.join(ROOT, "logs", "pi_list.json")

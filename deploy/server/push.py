@@ -25,6 +25,7 @@ cd ~/piauto/central
 mkdir -p ~/.config/systemd/user
 [ -d new/lib ] && { rm -rf lib; mv new/lib lib; }
 [ -f new/dist/PI-Pass-Automation-setup.zip ] && { mkdir -p dist; mv new/dist/*.zip dist/; }
+rm -rf defaults; mv new/defaults defaults
 mv new/piauto-central.service ~/.config/systemd/user/
 rm -rf before; [ -d piauto ] && mv piauto before
 mv new/piauto piauto; rm -rf new
@@ -47,6 +48,14 @@ def package(lib: str = "", setup: bool = True) -> bytes:
         for n in filter(None, names):
             t.add(os.path.join(ROOT, n), "new/" + n)
         t.add(os.path.join(ROOT, "deploy", "server", "piauto-central.service"), "new/piauto-central.service")
+        for n in ("checklist.yaml", "suppliers.yaml", "settings.example.yaml"):      # what a new account starts with
+            t.add(os.path.join(ROOT, "config", n), "new/defaults/" + n)
+        with open(os.path.join(ROOT, "config", "settings.yaml"), encoding="utf-8") as f:
+            erp = (yaml.safe_load(f) or {}).get("erp") or {}
+        erp = yaml.safe_dump({k: erp[k] for k in ("url", "company", "window_title") if erp.get(k)}).encode()
+        info = tarfile.TarInfo("new/defaults/erp.yaml")
+        info.size, info.mode = len(erp), 0o600
+        t.addfile(info, io.BytesIO(erp))
         if setup:
             t.add(SETUP, "new/dist/" + os.path.basename(SETUP))
         for wheel in sorted(os.listdir(lib)) if lib else ():

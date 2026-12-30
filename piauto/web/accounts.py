@@ -278,6 +278,42 @@ def _digest(secret: str) -> str:
     return hashlib.sha256(secret.encode("utf-8")).hexdigest()
 
 
+WORKER = "*worker"                               # in place of a username: the one PC that works the ERP for all
+
+
+def worker_code(by) -> str:
+    """A code to connect the worker with. A worker connected before goes on until the code is used."""
+    with _lock:
+        data = _load()
+        _super(data, by)
+        code = "".join(secrets.choice("ABCDEFGHJKMNPQRSTUVWXYZ23456789") for _ in range(10))
+        data["worker"] = {**(data.get("worker") or {}), "pair": {
+            "code": _digest(code), "until": (datetime.now() + timedelta(minutes=PAIR_MINUTES)).isoformat()}}
+        _save(data)
+        return code
+
+
+def worker_pc() -> str:
+    return (_load().get("worker") or {}).get("pc") or ""
+
+
+def is_worker(token) -> bool:
+    given = _digest(token) if isinstance(token, str) and token else ""
+    return hmac.compare_digest((_load().get("worker") or {}).get("token") or "-", given)
+
+
+def _pair_worker(data, given, pc) -> tuple:
+    w = data.get("worker") or {}
+    p = w.get("pair")
+    if not (cs.hub() and p and hmac.compare_digest(p["code"], given) and p["until"] > datetime.now().isoformat()):
+        return ()
+    token = secrets.token_urlsafe(32)
+    data["worker"] = {"token": _digest(token), "pc": pc, "since": _now()}
+    _save(data)
+    _record("", f"Automation worker connected: {pc}", "")
+    return WORKER, token
+
+
 def pair_code(username) -> str:
     """A code with which this account's PC is connected once, within half an hour."""
     with _lock:
@@ -296,6 +332,10 @@ def pair(code, pc: str, username) -> tuple:
     given = _digest(re.sub(r"[^A-Z0-9]", "", code.upper()) if isinstance(code, str) else "")
     with _lock:
         data = _load()
+        if username == WORKER:
+            got = _pair_worker(data, given, pc)
+            if got:
+                return got
         for a in filter(None, [_find(data, username)]):
             p = a.get("pair")
             if p and hmac.compare_digest(p["code"], given) and p["until"] > datetime.now().isoformat() and a["active"]:

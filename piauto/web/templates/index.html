@@ -315,6 +315,7 @@
   <!-- PI REGISTER + LIVE DASHBOARD (unified) -->
   <section class="section" id="pis">
     <h2>PI Register &amp; Live Dashboard</h2><div class="lead">Import a PI Register Excel export (or fetch live from the ERP), pick the ones to verify, and process just those — the selection table stays visible while live stats stream below. Both login modes feed the same engine. A PI that was passed in the ERP leaves this list and is not processed again. Checking never changes anything in the ERP; PIs are passed or sent back right after their check while Automatic Pass / Send Back is ON; while it is OFF, only when you confirm the list.</div>
+    <div class="panel" id="waitCard" role="status" style="display:none"></div>
     <div class="panel" id="pcCard" role="status"><span id="pcTag"></span><span class="mini" id="pcText">Looking at the automation PC…</span><button class="ghost" onclick="checkPc(this)" title="Brings the ERP window to the front and reads its title. Clicks nothing.">Check this PC</button></div>
     <div class="panel">
       <div class="toolbar">
@@ -478,6 +479,7 @@
       {% if boss %}<form class="panel" style="flex:1;min-width:280px" onsubmit="createAccount();return false"><b>New Admin</b>
         <label for="accName">Username</label><input id="accName" autocomplete="off" maxlength="40">
         <label for="accPw">First password</label><input id="accPw" autocomplete="off">
+        {% if shared %}<label for="accErp">ERP user</label><input id="accErp" autocomplete="off" maxlength="40" placeholder="as shown at the top right of the ERP, e.g. ZERIN">{% endif %}
         <div class="mini" style="margin-top:8px">Give this password to the person. They must choose their own when they first sign in.</div>
         <div style="margin-top:16px"><button>Create account</button></div>
       </form>{% else %}<form class="panel" style="flex:1;min-width:280px" onsubmit="askFor();return false"><b>Ask for another account</b>
@@ -485,9 +487,12 @@
         <div class="mini" style="margin-top:8px">The Super Admin has to approve it before anybody can sign in with it.</div>
         <div style="margin-top:16px"><button>Send request</button></div>
       </form>
-      <div class="panel" style="flex:1;min-width:280px"><b>Your automation PC</b>
+      {% if not shared %}<div class="panel" style="flex:1;min-width:280px"><b>Your automation PC</b>
         <div class="mini" style="margin:8px 0 14px">To use another PC, or to install a newer version, run the setup file there and enter a new code. The program and its data stay on the PC.</div>
-        <div class="toolbar"><a class="link" href="/station/package">⤓ Setup file</a><button class="ghost" onclick="newCode()">New code</button></div><div id="pairCode" role="status"></div></div>{% endif %}
+        <div class="toolbar"><a class="link" href="/station/package">⤓ Setup file</a><button class="ghost" onclick="newCode()">New code</button></div><div id="pairCode" role="status"></div></div>{% endif %}{% endif %}
+      {% if boss and shared %}<div class="panel" style="flex:1;min-width:280px"><b>Automation PC for everybody</b>
+        <div class="mini" id="workerText" style="margin:8px 0 14px">Looking…</div>
+        <div class="toolbar"><a class="link" href="/station/package">⤓ Setup file</a><button class="ghost" onclick="workerCode()">Connect a PC</button></div><div id="pairCode" role="status"></div></div>{% endif %}
       <form class="panel" style="flex:1;min-width:280px" onsubmit="changePw();return false"><b>Your password</b>
         <label for="pw1">New password</label><input id="pw1" type="password" autocomplete="new-password">
         <label for="pw2">Confirm password</label><input id="pw2" type="password" autocomplete="new-password">
@@ -569,7 +574,7 @@ document.querySelectorAll("#nav a").forEach(a=>a.onclick=()=>{
   const s=a.dataset.s;
   if(s==="report"){ loadReport(); loadDashboard(); checkReport(); loadHistory(); }
   else if(s==="dashboard") loadDashboard();
-  else if(s==="pis"){ loadPis(); loadLive(); loadPc(); }
+  else if(s==="pis"){ loadPis(); loadLive(); loadPc(); loadWaiting(); }
   else if(s==="logs") loadLogs();
   else if(s==="account") loadAccounts();
 });
@@ -802,7 +807,8 @@ let ACC=null;
 const ACC_WORDS={created:"Account created","password reset":"Password reset","password changed":"Changed their own password",disabled:"Disabled",enabled:"Enabled",deleted:"Account deleted",approved:"Account approved",requested:"Account requested","request refused":"Request refused","PC disconnected":"PC disconnected"};
 async function loadAccounts(){ try{ drawAccounts(await api("/api/accounts")); }catch(e){ toast(e.message); } }
 function drawAccounts(d){
-  if(!d) return; ACC=d; const boss=d.role==="super_admin";
+  if(!d) return; ACC=d; const w=d.worker, wt=$("#workerText"); if(w&&wt) wt.innerHTML=(w.pc?`<b>${esc(w.pc)}</b> `:"")+(w.online?'<span class="tag done">Connected</span>':'<span class="tag waiting">Not connected</span>')+(w.erp_user?` ERP user there now: <b>${esc(w.erp_user)}</b>.`:"")+(w.outdated?" It has an older version of the program: run the setup again there.":"")+" It does the ERP work of all accounts, one run after the other. Users only sign in here; nothing is installed on their PCs.";
+  const boss=d.role==="super_admin";
   $("#accRows").innerHTML=d.accounts.map((a,i)=>{ const own=a.username===d.me, top=a.role==="super_admin", b=(k,t)=>`<button class="ghost" onclick="askAccount('${k}',${i})">${t}</button>`;
     return `<tr><td><b>${esc(a.username)}</b>${own?' <span class="mini">(you)</span>':""}</td><td>${top?"Super Admin":"Admin"}${a.owner?`<div class="mini">linked to ${esc(a.owner)}</div>`:""}</td>
       <td>${a.active?'<span class="tag done">Active</span>':'<span class="tag waiting">Disabled</span>'}${a.must_change?' <span class="tag mismatch">Password not changed yet</span>':""}</td>
@@ -819,11 +825,12 @@ function viewAccount(i){ switchWorkspace(ACC.accounts[i].username); }
 function approve(i){ $("#accName").value=ACC.requests[i].username; $("#accPw").focus(); toast("Give the account its first password, then create it"); }
 async function refuseRequest(i){ try{ drawAccounts(await api("/api/accounts/refuse","POST",{username:ACC.requests[i].username})); toast("Request refused"); }catch(e){ toast(e.message); } }
 async function askFor(){ try{ drawAccounts(await api("/api/accounts/request","POST",{username:$("#askName").value.trim()})); $("#askName").value=""; toast("Request sent to the Super Admin"); }catch(e){ toast(e.message); } }
-async function newCode(){ try{ const d=await api("/api/accounts/pair","POST",{}); $("#pairCode").innerHTML=`${esc(d.code.slice(0,5))}-${esc(d.code.slice(5))}<div class="mini" style="letter-spacing:0;font-weight:400">Works once, for ${d.minutes} minutes</div>`; }catch(e){ toast(e.message); } }
+const workerCode=()=>newCode("/api/accounts/worker");
+async function newCode(path="/api/accounts/pair"){ try{ const d=await api(path,"POST",{}); $("#pairCode").innerHTML=`${esc(d.code.slice(0,5))}-${esc(d.code.slice(5))}<div class="mini" style="letter-spacing:0;font-weight:400">Works once, for ${d.minutes} minutes</div>`; }catch(e){ toast(e.message); } }
 async function createAccount(){
   const username=$("#accName").value.trim();
-  try{ drawAccounts(await api("/api/accounts","POST",{username,password:$("#accPw").value}));
-    $("#accName").value=$("#accPw").value=""; toast("Account created"); }
+  try{ drawAccounts(await api("/api/accounts","POST",{username,password:$("#accPw").value,erp_user:($("#accErp")||{}).value||""}));
+    $("#accName").value=$("#accPw").value=""; if($("#accErp")) $("#accErp").value=""; toast("Account created"); }
   catch(e){ toast(e.message); }
 }
 let ACC_ASK=null;
@@ -1008,10 +1015,20 @@ function openStreamFor(execId){
   es.onerror=()=>{ /* EventSource auto-reconnects; since=0 replay + seq dedupe keep logs intact */ };
 }
 // `before` = the newest run when a new job was queued: wait for a newer one instead of showing that.
+// Runs that wait on the server for the automation PC, why, and since when it was last heard of.
+const SHARED={{ (shared or false)|tojson }};
+async function loadWaiting(){ if(!SHARED) return; let r; try{ r=await api("/api/worker/status"); }catch(e){ return; }
+  const q=r.queue||[], d=r.dispatch||{}, el=$("#waitCard"); el.style.display=q.length||(r.running&&!d.online)?"":"none";
+  el.innerHTML=(r.running&&!d.online?`<b>The automation PC cannot be reached.</b> <span class="mini">What you see of the run is from ${d.seen?Math.round(d.seen/60)||"less than 1":"some"} min ago. It pauses by itself until the connection is back.</span>`:"")
+    +(q.length?`<div class="ptitle"><b>${q.length} run${q.length>1?"s":""} waiting</b><span class="mini">${esc(d.why||"It starts in a moment.")}</span></div>`+q.map((j,i)=>`<div class="mini" style="display:flex;gap:10px;align-items:center;margin-top:6px"><span>${esc(j.title||"Run")} · ${j.actions?j.actions.items.length:Array.isArray(j.selected_pis)?j.selected_pis.length:"all"} PI(s) · since ${when(j.enqueued)}</span>${VIEWING?"":`<button class="ghost" onclick="cancelJob('${escAttr(j.job_id)}')">Cancel</button>`}</div>`).join(""):"");
+  if(r.running&&r.running.exec_id&&(!STREAM.meta||STREAM.meta.exec_id!==r.running.exec_id)&&$("#pis").classList.contains("active")) openStreamFor(r.running.exec_id); }
+async function cancelJob(id){ try{ await api("/api/jobs/cancel","POST",{job_id:id}); toast("Taken out of the queue. Nothing was done."); }catch(e){ toast(e.message); } loadWaiting(); }
+if(SHARED) setInterval(()=>{ if(!document.hidden&&$("#pis").classList.contains("active")) loadWaiting(); },3000);
 async function openActiveWhenReady(before){
   for(let i=0;i<(before===undefined?1:80);i++){ try{ const r=await api("/api/worker/status"); if(r.running&&r.running.exec_id){ openStreamFor(r.running.exec_id); return; }
       if(before!==undefined){ const h=await api("/api/executions?limit=1"); if(h[0]&&h[0].exec_id!==before){ openStreamFor(h[0].exec_id); return; } } }catch(_){}
     if(before!==undefined) await new Promise(res=>setTimeout(res,500)); }
+  if(before!==undefined&&SHARED){ loadWaiting(); $("#liveHead").textContent="This run is waiting. It starts by itself."; updateLoader({}, "done"); return; }
   if(before!==undefined){ $("#liveHead").textContent="The worker has not started this run yet. Restart the panel if this does not change."; updateLoader({}, "done"); return; }
   openStreamFor("");   // the latest run
 }

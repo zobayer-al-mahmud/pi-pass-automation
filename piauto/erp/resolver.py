@@ -18,7 +18,9 @@ import json
 import os
 import re
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # D:\APPA
+from ..home import HOME
+
+ROOT = HOME
 CACHE_PATH = os.path.join(ROOT, "logs", "ppino_map.json")
 
 _PPINO_RE = re.compile(r"[?&]P_PI_NO=(\d+)", re.IGNORECASE)

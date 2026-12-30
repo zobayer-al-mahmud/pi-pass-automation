@@ -36,6 +36,7 @@ from datetime import datetime, timedelta
 from html import unescape
 
 from . import control, execlog
+from .home import remote
 from .execlog import ExecutionLog, ROOT, EXEC_ROOT
 
 # --- filesystem layout -------------------------------------------------------
@@ -169,16 +170,31 @@ def list_queue() -> list:
     return sorted(jobs, key=lambda j: j.get("enqueued", ""))
 
 
-def _bury(job, meta_state="stopped") -> None:
+def _bury(job, meta_state="stopped", message="") -> None:
     """Close the record of a job whose program ended in the middle of it. Only while ``erp.lock`` is held."""
     job = {**job, "state": "interrupted", "finished": datetime.now().isoformat(timespec="seconds")}
     if job.get("exec_id"):
         try:
             if execlog.read_meta(job["exec_id"], EXEC_ROOT).get("state") in ("running", "paused", "stopping"):
-                execlog.force_state(job["exec_id"], meta_state, INTERRUPTED, root=EXEC_ROOT)
+                execlog.force_state(job["exec_id"], meta_state, message or INTERRUPTED, root=EXEC_ROOT)
         except (OSError, ValueError, KeyError):
             pass
     _atomic_write(os.path.join(DONE_DIR, job["job_id"] + ".json"), job)
+
+
+def give_up(job_id: str, why: str = "") -> bool:
+    """On the server: this job does not wait and is not in progress any more. What was recorded of it stays."""
+    path, run = os.path.join(QUEUE_DIR, job_id + ".json"), read_running()
+    job = _read_json(path) or (run if run and run.get("job_id") == job_id else None)
+    if not job:
+        return False
+    _bury(job, message=why)
+    for p in [path] + ([RUNNING, CONTROL] if run and run.get("job_id") == job_id else []):
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+    return True
 
 
 INTERRUPTED = "The program was interrupted. What was not finished has to be started again"
@@ -188,8 +204,8 @@ def clear_interrupted(older_than=600, every_run=False) -> int:
     """After a crash or a restart of the PC: close the run that was cut off, and take jobs out of the queue that
     have been waiting without a worker for ``older_than`` seconds. They are not run later by surprise. Returns
     how many jobs that were. Does nothing while a worker lives. ``every_run``: look at all runs, for the start."""
-    if worker_status().get("state") in ("idle", "busy"):
-        return 0
+    if remote() or worker_status().get("state") in ("idle", "busy"):
+        return 0                                  # on the server a job waits for the worker as long as it takes
     left = [j for j in list_queue() if _waiting_since(j) >= older_than]
     if not (left or read_running() or every_run):
         return 0
@@ -318,6 +334,12 @@ def worker_status() -> dict:
     if not st:
         return {"state": "stopped", "pid": None, "current_job": None, "current_exec": None,
                 "last_beat": None}
+    if remote():                                  # it is on the worker, another PC: what counts is when it was last heard
+        try:
+            heard = (datetime.now() - datetime.fromisoformat(st["last_beat"])).total_seconds()
+        except (KeyError, TypeError, ValueError):
+            heard = 1e9
+        return st if heard < 45 else {**st, "state": "stopped"}
     # The recorded pid no longer being a live process means the worker is gone — a hard-kill,
     # crash or reboot — regardless of what its last heartbeat said. This is the authoritative
     # liveness check; without it a stale "idle" worker.json makes the panel skip launching a

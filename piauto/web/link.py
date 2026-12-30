@@ -110,8 +110,6 @@ def forward(name: str, req, *, user: str, viewing: bool, still) -> Response:
         st.replies.pop(rid, None)
         return _error("The automation PC did not answer. Check that it is switched on and signed in.")
     status, sent = head
-    headers = {k: v for k, v in sent.items() if k in PASS_ON and isinstance(v, str) and v.isprintable()}
-    kind = headers.get("Content-Type", "").split(";")[0].strip().lower()
 
     def pieces():
         try:
@@ -133,14 +131,20 @@ def forward(name: str, req, *, user: str, viewing: bool, still) -> Response:
         finally:
             r.closed = True
             st.replies.pop(rid, None)
+    return shown(status, sent, pieces(), viewing)
 
+
+def shown(status, sent, pieces, viewing) -> Response:
+    """An answer of a workspace for the page. For somebody who only looks into it, nothing in it works as a program."""
+    headers = {k: v for k, v in sent.items() if k in PASS_ON and isinstance(v, str) and v.isprintable()}
+    kind = headers.get("Content-Type", "").split(";")[0].strip().lower()
     if not viewing:
-        return Response(pieces(), status=status, headers=headers)
+        return Response(pieces, status=status, headers=headers)
     if kind == "text/event-stream":
-        return Response(_harmless_events(pieces()), status=status, headers=headers)
+        return Response(_harmless_events(pieces), status=status, headers=headers)
     if kind == "application/json":
         try:
-            body = json.dumps(harmless(json.loads(b"".join(pieces()))), ensure_ascii=False)
+            body = json.dumps(harmless(json.loads(b"".join(pieces))), ensure_ascii=False)
         except ValueError:
             return _error("The automation PC sent an answer that cannot be read.", 502)
         return Response(body, status=status, mimetype="application/json")
@@ -148,7 +152,7 @@ def forward(name: str, req, *, user: str, viewing: bool, still) -> Response:
     headers["Content-Security-Policy"] = "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'"
     if kind in ("image/svg+xml", "text/xml", "application/xml", "application/xhtml+xml", ""):
         headers["Content-Type"] = "application/octet-stream"
-    return Response(pieces(), status=status, headers=headers)
+    return Response(pieces, status=status, headers=headers)
 
 
 def _first(name, r) -> tuple:

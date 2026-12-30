@@ -14,6 +14,7 @@ import os
 import re
 from datetime import datetime
 
+from .home import HOME
 from .parse.pi_parser import parse_pi_file
 from .parse import normalize as N
 from .match import remark as remarks
@@ -21,9 +22,9 @@ from .match.engine import compare, load_config
 from .models import PIType
 from .report import build_report
 
-CAP_DIR = os.path.join("logs", "erp_capture")
-REPORT = os.path.join("logs", "report.html")
-RUNLOG = os.path.join("logs", "run.jsonl")
+CAP_DIR = os.path.join(HOME, "logs", "erp_capture")
+REPORT = os.path.join(HOME, "logs", "report.html")
+RUNLOG = os.path.join(HOME, "logs", "run.jsonl")
 
 
 class _NullLog:
